@@ -4,6 +4,9 @@
   "stencils": [
     { "id": "browser", "base": "external", "label": "Browser", "category": "Web & Client", "blurb": "Web browser client", "tags": ["web", "client", "spa", "frontend"] },
     { "id": "mobile-app", "base": "external", "label": "Mobile App", "category": "Web & Client", "blurb": "Native mobile client", "tags": ["mobile", "ios", "android", "client", "app"] },
-    { "id": "third-party-api", "base": "external", "label": "Third-party API", "category": "Web & Client", "blurb": "External API dependency", "tags": ["api", "external", "integration", "dependency"] }
+    { "id": "third-party-api", "base": "external", "label": "Third-party API", "category": "Web & Client", "blurb": "External API dependency", "tags": ["api", "external", "integration", "dependency"] },
+
+    { "id": "audit-log", "base": "datastore", "label": "Audit Log", "category": "Application Data", "blurb": "Records events for later review", "tags": ["audit", "events", "logs", "trail", "logging"], "useSchemaDefaults": true, "defaults": { "StoresLogData": "Yes" } },
+    { "id": "message-queue", "base": "datastore", "label": "Message Queue", "category": "Application Data", "blurb": "Holds messages between producers and consumers", "tags": ["queue", "messaging", "broker", "asynchronous", "amqp", "rabbitmq"], "useSchemaDefaults": true }
   ]
 }

@@ -1,8 +1,8 @@
 # CLI reference
 
-The `tmforge` command-line tool inspects, authors, validates, reports on, and converts
-`.tm7`-compatible threat models from a shell or CI pipeline. It is the headless face of the same
-engine Studio uses, so agents and pipelines can drive threat models without a GUI.
+Use `tmforge` to edit models, check findings, write reports, and compare revisions from a terminal.
+For a complete example, follow the [quick start](quickstart.md). For individual commands, use the
+[command summary](#command-summary) or run `tmforge <command> --help`.
 
 ```text
 tmforge <command> [options] <file>
@@ -45,7 +45,7 @@ tmforge <command> [options] <file>
 | [`rename`](#rename) | Author | Rename an element. |
 | [`set`](#set) | Author | Set an element/flow's name or properties. |
 | [`page`](#page) | Author | List, add, rename, reorder, or remove pages (diagrams). |
-| [`layout`](#layout) | Author | Auto-lay-out the diagram (layered, boundary aware; places flow labels). |
+| [`layout`](#layout) | Author | Arrange a diagram, route connectors, or check flow labels and routes. |
 | [`rules`](#rules) | Analyze | Compile an MTMT `.tb7` template into a versioned rule pack. |
 | [`analyze`](#analyze) | Analyze | Evaluate the analysis rules against a model. |
 | [`analysis`](#analysis) | Analyze | Validate a stored analysis document (and check whether it is stale), or compare two of them. |
@@ -77,9 +77,7 @@ tmforge open payments.tm7 --rules corporate.rules.json   # recognize a custom pa
 
 #### Threat counts are split by origin and standing
 
-Generation is additive: applying a generation result never deletes, so triage is not lost when
-a rule stops firing. The cost is that a left-over entry looks exactly like a live one. `open`
-therefore classifies the register against one analysis run and reports four counts:
+Use these counts to distinguish stored decisions from the threats the current rules detect:
 
 | Count | Meaning |
 | --- | --- |
@@ -87,15 +85,10 @@ therefore classifies the register against one analysis run and reports four coun
 | `persistedGenerated` | Rule-derived entries stored in the model's register. |
 | `currentGenerated` | Threats the current rules produce, stored or not. Exceeds `persistedGenerated` when the register has not been written since the model changed. |
 | `staleGenerated` | Stored entries the current rules no longer produce. |
+| `indeterminateGenerated` | Stored entries whose rule is missing or disabled; check `unavailableRuleIds`. |
 
-These are **not a partition and must not be summed** — each answers a different question, and one
-threat can appear in more than one.
-
-A stored entry whose rule is absent from the effective bundle or disabled for the run is counted in
-`indeterminateGenerated` and its rule named in `unavailableRuleIds`. It is never called stale: a rule
-that was not given the chance to fire says nothing about the model, so treating its entries as stale
-would invite deleting real findings after a mistyped `--rules` path or a disabled pack. Pass
-`--rules` so a custom pack's threats are recognized rather than reported as unavailable.
+Do not add the counts: they overlap. Supply `--rules` when reviewing threats from a custom pack.
+An unavailable rule is not evidence that its threats are stale.
 
 The full register lives in `.tm7`. `tmforge-json` deliberately persists only author-owned state
 (triage and manual threats), so `persistedGenerated` is zero for a model held in that format.
@@ -160,17 +153,15 @@ tmforge list flows payments.tm7 --json
 
 ### `show`
 
-Show a single element or flow by GUID: its name, type, and custom properties. Use it to inspect the
-values a rule reads (for example a flow's `Protocol` / `Port`) before fixing a finding with
-[`set`](#set).
+Show the name, type, and properties of an element or flow. Use its GUID, alias, or unique name.
 
 ```text
-tmforge show --id <guid> [--json] <input>
+tmforge show --id <ref> [--json] <input>
 ```
 
 ```bash
-tmforge show payments.tm7 --id <guid>
-tmforge show payments.tm7 --id <guid> --json
+tmforge show payments.tm7 --id checkout
+tmforge show payments.tm7 --id "Store order" --json
 ```
 
 ### `stencils`
@@ -258,6 +249,7 @@ modifications. Geometry (position and size) is ignored.
 
 ```text
 tmforge diff [--json] <base> <revised>
+tmforge diff --review [--json] <base> <revised>
 tmforge diff --textconv <model>
 ```
 
@@ -270,14 +262,17 @@ Identity is preserved in `.tm7` and canonical `tmforge-json`, including determin
 non-GUID author ids. Compare revisions from the same identity lineage; foreign-format conversions
 can introduce different identities and appear as additions/removals.
 
+For TM7 and canonical JSON snapshots, `tmforge diff --review before.tm7 after.tm7` prints a Markdown
+review including architecture, findings and saved decisions. `--review --json` returns the shared
+[comparison result](api-reference.md#model-comparison) in `data` instead of the structural diff payload.
+This mode uses built-in rules and each snapshot's analysis settings. If a required pack is missing,
+findings are unavailable, not resolved. Decisions and notes can contain sensitive text; check the
+output before sharing it. Ordinary `diff` and `--textconv` are unchanged.
+
 #### Trust boundary crossings
 
-Ignoring geometry is what keeps the structural diff quiet when a model is merely re-laid-out, but
-**which trust boundaries a flow crosses is derived from geometry**. Dragging a data store out of its
-boundary changes no stored property at all, so on the structural comparison alone that edit is
-indistinguishable from no edit — while being the single change most likely to matter in review.
-
-`diff` therefore reports crossings as their own section:
+Check **Boundary crossings** even when the object counts are zero. Moving a store outside its
+boundary can change a flow's exposure without changing a property:
 
 ```text
 Boundary crossings:
@@ -288,10 +283,7 @@ Boundary crossings:
 0 added, 0 removed, 0 modified, 1 with changed boundary crossings.
 ```
 
-Flows and boundaries are matched by id, so renaming a boundary is not a crossing change. A flow that
-was added or deleted is labelled as such, and one that never crossed anything is left out — the
-element sections already report it, and repeating it here would bury the crossings that carry the
-signal. Under `--json` the same information appears as `data.crossings`, counted in
+Renaming a boundary does not change a crossing. With `--json`, read `data.crossings` and
 `data.summary.crossingChanges`.
 
 #### Readable `.tm7` diffs in git
@@ -449,16 +441,16 @@ tmforge set payments.tm7 --id P1 --property AuthenticationScheme=OAuth
 
 ### `connect`
 
-Add a directed data flow between two elements, addressed by GUID.
+Add a directed data flow between two elements on the same page. Use a GUID, alias, or unique name for each endpoint.
 
 ```text
-tmforge connect --source <guid> --target <guid> [--name <name>] [--property KEY=VALUE ...] [--json] <file>
+tmforge connect --source <ref> --target <ref> [--name <name>] [--property KEY=VALUE ...] [--json] <file>
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--source <guid>` | Source element GUID (required). |
-| `--target <guid>` | Target element GUID (required). |
+| `--source <ref>` | Source element (required). |
+| `--target <ref>` | Destination element (required). |
 | `--name <name>` | Flow label. |
 | `--page <name\|index>` | Page to connect within (default: the first page). Both endpoints must be on it. |
 | `--property KEY=VALUE` | Repeatable. Sets flow custom properties (`Protocol`, `Port`, `DataType`, `Channel`, ...). |
@@ -469,7 +461,7 @@ Mark a non-network flow with `--property Channel=In-Process` (also `Local-file`,
 
 ```bash
 tmforge connect payments.tm7 \
-  --source 1111... --target 2222... \
+  --source customer --target checkout \
   --name "Place order" --property Protocol=HTTPS --property Port=443
 ```
 
@@ -556,6 +548,12 @@ Apply a deterministic **layered auto-layout** so you never hand-place coordinate
 arranged left-to-right by their data flows, connectors are re-routed, and flow labels are placed
 clear of the shapes and of one another.
 
+`apply`, new native engine exports, and explicit layout try to bend automatic connectors around
+unrelated components. The router checks the entire native curve, not just its label. It adjusts
+the single control point available in `.tm7` without moving the attachment points, adding shapes
+or splitting flows. It avoids new obstructions, boundary titles and extra trips through trust zones,
+and weighs detours against crossings with other arrows. Some routes cannot be cleared this way.
+
 Layout is **trust-boundary aware**. Every component keeps the boundary it was inside, each boundary
 is resized around exactly the members it holds, and the boundaries are then arranged by the flows
 between them. That matters because boundary membership is what the analysis is derived from: an
@@ -587,16 +585,57 @@ tmforge layout [--page <name|index>] [--node-spacing <n>] [--layer-spacing <n>] 
 
 | Option | Meaning |
 | --- | --- |
-| `--labels` | Place only the flow labels and leave every shape exactly where it is. Use this when the geometry is hand-placed or comes from a manifest and only the labels need sorting out. |
-| `--check` | Report obstructed flow labels and write nothing. Exits `1` when any remain, so a publishing gate can require a legible diagram. |
+| `--labels` | Place labels and reroute automatic curves without moving shapes or endpoints. Use this for hand-placed or manifest-declared geometry. Explicit Studio bends and waypoints are retained. |
+| `--check` | Report label overlaps and obstructed native routes without writing. Label overlaps exit `1`; route warnings alone do not fail the check. |
 | `--page` | Arrange one page by name or one-based index. Omitted means every page; refusal is atomic across the selected pages. |
 
 ```bash
 tmforge layout payments.tm7
 tmforge layout payments.tm7 --node-spacing 60 --layer-spacing 120
-tmforge layout payments.tm7 --labels          # keep the authored geometry, fix the labels
-tmforge layout payments.tm7 --check --json    # gate on legibility
+tmforge layout payments.tm7 --labels          # keep shapes fixed, tidy routes and labels
+tmforge layout payments.tm7 --check --json    # gate on labels and inspect remaining routes
 ```
+
+`--check --json` counts affected flows in `data.obstructedRoutes`. Each entry in
+`data.routeObstructions` gives the `diagramId`, `flowId` and `shapeIds` of the unrelated component
+boxes intersected by that curve. Trust-boundary interiors and the two endpoints are excluded.
+This checks native handles, not Studio-only waypoint paths. If a route still looks like a handoff
+to a third component, adjust the placement in the source manifest and reapply.
+
+#### Initial placement from topology
+
+`tmforge layout --plan <topology.json|-> [--restarts <0..64>] [--seed <n>] [--json]` is read-only.
+Use it **before** a diagram has coordinates. It does not open or rewrite a `.tm7`, manifest or analysis
+ledger. Supply a topology file or use `-` for standard input:
+
+```json
+{
+  "pages": [{
+    "id": "PG1",
+    "boundaries": [{"id": "TB1", "name": "Service"}],
+    "elements": [
+      {"id": "A1", "name": "Caller"},
+      {"id": "P1", "name": "Handler", "parentId": "TB1"}
+    ],
+    "flows": [{"id": "F1", "name": "Submit order", "sourceId": "A1", "targetId": "P1"}]
+  }]
+}
+```
+
+Give each shape or flow a unique ID on its page. `parentId` on a shape names its immediate enclosing
+boundary, not a set of possible memberships. Use the actual displayed names for label sizing.
+Strider projects these fields from the ledger; its source of truth remains `analysis.json`.
+
+`--json` returns `data.pages[]` in input order. Each result contains `id`, `boxes` keyed by shape ID
+(`[x, y, width, height]`), predicted straight-line `crossings`, total Manhattan `length` and `warnings`.
+With restarts, `data.baseline` also contains the unseeded placements. A fixed seed makes the additional
+search repeatable. The planner bounds the number of trials, considers swaps and grid widths, and tries
+compact label-sized shapes if the normal layout overflows. On label-clear grouped or compact layouts,
+the planner also tries moving shapes and exchanging sibling groups within the same footprint. It scores
+crossings between the actual attachment points and checks whether the resulting curves pass through
+unrelated shapes. These moves cannot increase the number of such obstructions or introduce label overlaps.
+The returned `crossings` still uses straight lines between centers, so it can differ from the saved model.
+Always check membership, trace the routes and run `layout --check` on the result of `apply`.
 
 A flow's name is drawn as a **single unwrapped line** centred on its connector, so a long name needs
 far more room than the flow it names — at the tool's default font a fifty-character name is wider
@@ -717,25 +756,19 @@ tmforge analysis validate findings/payments.analysis.json --model payments.tm7
 tmforge analysis validate findings/payments.analysis.json --expect-version 1 --json
 ```
 
-Two different things can be wrong with a stored analysis and both are silent. It can contradict
-itself — a finding with no disposition, two findings sharing an id, a threat-bearing finding with
-nothing to join to. Or it can be perfectly coherent and simply **stale**, describing a model that has
-since changed. Passing `--model` catches the second, which is the more dangerous of the two: a clean
-report about last month's architecture reads exactly like a clean report about today's.
+Without `--model`, validation checks the document's internal consistency. Supply `--model` to also
+check its fingerprint against the current model. If the fingerprints differ, rerun analysis.
 
 ```text
-The document describes a different model: it records sha256:187a6d5d… but 'payments.tm7' is
-sha256:ca329391…. Re-run the analysis.
+The document describes a different model: it records sha256:187a6d5d... but 'payments.tm7' is
+sha256:ca329391.... Re-run the analysis.
 ```
 
-The command also refuses a document written by a **newer** build, rather than reading it on older
-assumptions and silently misinterpreting fields whose meaning has changed. Version 1 is currently the
-only schema version, so there is nothing to migrate from yet.
+Unsupported document schema versions are refused.
 
 #### Comparing two analyses
 
-`analysis diff` answers the question a count cannot: not how many findings there are now, but **which
-ones arrived**.
+Use `analysis diff` to list introduced, resolved, and reclassified findings.
 
 ```bash
 tmforge analysis diff before/payments.analysis.json after/payments.analysis.json
@@ -743,29 +776,19 @@ tmforge analysis diff before/payments.analysis.json after/payments.analysis.json
 
 ```text
 Introduced:
-  warning  TM1014:48761fb5…:f59d24bf…:0  (generated-threat)
-      Data store [Session Secrets …] stores credentials but is not encrypted at rest…
+  warning  TM1014:48761fb5...:f59d24bf...:0  (generated-threat)
+      Data store [Session Secrets ...] stores credentials but is not encrypted at rest...
 
 Resolved:
-  warning  TM1021:48761fb5…:6b3c361c…:0  (generated-threat)
-      Data store [Audit Log …] holds log or audit data and its Signed property is not evidenced…
+  warning  TM1021:48761fb5...:6b3c361c...:0  (generated-threat)
+      Data store [Audit Log ...] holds log or audit data and its Signed property is not evidenced...
 
 4 introduced, 1 resolved, 0 reclassified, 1 unchanged.
 ```
 
-Findings are matched on the stable id every document carries,
-`{ruleId}:{diagram}:{target}:{occurrence}` — never on position, which renumbers the moment a rule is
-enabled or disabled. Three consequences are worth knowing:
-
-- **Renaming an element is not a finding change.** The message carries the display name, so it is
-  rewritten; the identity is not. Editorial churn stays out of the delta.
-- **A suppressed finding is reclassified, not resolved.** Suppressing something records it with a new
-  disposition rather than dropping it, and saying "resolved" would claim the underlying condition
-  went away — which a suppression explicitly does not claim. A rule whose severity was reconfigured
-  lands in the same bucket.
-- **A changed rule selection is reported, not folded in.** If the analyzer fingerprints differ, the
-  command still compares but warns, so a finding that appeared only because a new rule was switched
-  on is not read as one the change introduced.
+Renames retain [finding identity](analysis-rules.md#finding-identity). Suppression or a severity
+change reclassifies a finding; it does not resolve it. A warning about different analyzer
+fingerprints means the delta may reflect different rules rather than a design change.
 
 **Exit codes:** `0` when nothing was introduced, `1` on tool error, `2` when findings were
 introduced — so a gate can depend on "no new findings" without comparing counts itself. Resolving
@@ -837,48 +860,15 @@ tmforge threats app.tm7 --remove-stale       # clear leftovers; triaged ones are
 
 #### Who owns which field
 
-A threat has two kinds of text on it and they answer to different people. **Detection** — the rule
-that fired, the category it concluded, and the threat's identity — belongs to the rule set, so a
-re-run can be trusted to say the same thing. **Judgement** — title, state, priority, description,
-mitigation, and note — belongs to the author.
-
-Title sits deliberately on the author's side of that line. Rule wording is written to be precise
-about a class of problem, not about your system, and a reviewer reading the register is better served
-by "Unauthenticated ledger write" than by a sentence naming a generic data flow. Overriding it
-changes nothing a later run depends on: the rule still fires, the threat keeps its id, and the
-analysis document, SARIF fingerprints, and register key are all unmoved. Clearing the override
-restores the rule's wording, so the edit is reversible.
-
-Category does not, and that asymmetry is the point. A generated threat's category is what the
-analysis concluded; letting an author change it would record a claim the rules do not support, and
-the register would no longer mean one thing. The edit is refused rather than ignored, so nobody is
-left believing it took effect. A manual threat has no rule behind it, so its author owns both.
+For a generated threat, the rule owns detection, category, and identity. You can override its
+title, state, priority, description, mitigation, and note. An empty title restores the rule's
+wording. For a manual threat, you can also change the category. Priority does not change rule severity.
 
 #### Clearing stale entries
 
-Applying a generation result never deletes, so triage survives every re-run. The cost is that an
-entry left behind by a rule that stopped firing stays in the register. `list threats` shows each
-entry's standing, and `--remove-stale` is the explicit way to clear the leftovers.
-
-Two things are deliberately never done for you:
-
-- A stale entry that carries triage — investigated, mitigated, or accepted — is **kept and named**.
-  The rule going quiet retires the finding, not the decision someone recorded against it. `--force`
-  discards those too, but you have to ask.
-- If any stored entry's rule was not part of the run, `--remove-stale` **refuses entirely** and names
-  the rules. A rule that never ran says nothing about the model, so pruning on that basis would
-  delete real findings after a mistyped `--rules` path or a disabled pack.
-
-Authored threats and edits round-trip into the `.tm7` register (and open in the Microsoft Threat
-Modeling Tool). A manual threat's id comes from `--id`, from the `list threats` output, or from
-`--add --json`. An id you chose survives both `tmforge-json` and `.tm7` round trips unchanged.
-
-Priority is author-owned and accepts `Critical`, `High`, `Medium`, or `Low`. Severity still drives
-analysis gating; priority never affects detection. The knowledge base embedded in an exported `.tm7`
-declares this whole vocabulary, so a priority you set is one the Microsoft Threat Modeling Tool also
-offers and cannot be replaced on a round trip. When you embed a different knowledge base with
-`convert --knowledge-base`, its priority list is **extended** rather than replaced, so both its values
-and tmforge's remain selectable.
+Run `list threats` before `threats --remove-stale`. Regeneration does not delete old entries.
+Cleanup keeps stale entries with triage unless you explicitly add `--force` to discard those
+decisions too. If a rule is missing or disabled, cleanup refuses to run; restore the rule and retry.
 
 ### `accept`
 
@@ -945,7 +935,7 @@ input model. Without `--out`, `report --format md` writes to stdout; `--json` re
 
 Convert between formats. The target is chosen by `--to` or inferred from the `--out` extension.
 
-Conversion now performs preflight before opening the destination. Errors refuse the conversion;
+Conversion performs preflight before opening the destination. Errors block the conversion;
 warnings are printed to stderr and included in `data.diagnostics` with `--json`. Add
 `--fail-on-loss` to refuse warnings too (exit **2**), leaving any existing destination untouched.
 Use `preflight --to <format>` to inspect the same diagnostics without producing output.
@@ -991,6 +981,7 @@ tmforge convert [--to <format>] [--out <path>] [--knowledge-base <file.tb7>] [--
 | `tmforge-json` | `.tmforge.json` | Canonical wire model. |
 | `drawio` | `.drawio` | draw.io / diagrams.net (structural). |
 | `vsdx` | `.vsdx` | Microsoft Visio (structural). |
+| `threat-dragon` | `.threatdragon.json` | Supported Threat Dragon v2 fields only; preflight reports unsupported content. |
 
 See [Formats & interoperability](formats.md) for fidelity details.
 
@@ -999,17 +990,13 @@ A `.tm7` target embeds the Threat Model Forge knowledge base by default so the f
 `--knowledge-base <file.tb7>` to embed a specific one instead. A knowledge base already present in the
 source model (for example, a file authored in the tool) is preserved.
 
-A `.tm7` target also gets its flow labels placed, because the tool draws each flow's name on its
-connector and most source formats carry no native connector-label position. Canonical JSON may carry
-Studio handle and label-offset fields, but those are not a full native connector representation.
-Without label placement, every label
-converted from one of them would land on its connector's midpoint and flows sharing a pair of
-endpoints would print their names on top of each other. A label the source did position is preserved.
+Conversion preserves source label positions where available and places labels that have none.
+Write a new file when returning from a diagram format: conversion cannot restore omitted native data.
 
 ```bash
 tmforge convert payments.tm7 --to drawio --out payments.drawio
-tmforge convert payments.drawio --to tm7 --out payments.tm7
-tmforge convert payments.tmforge.json --to tm7 --out payments.tm7 --knowledge-base Custom.tb7
+tmforge convert payments.drawio --to tm7 --out payments-from-diagram.tm7
+tmforge convert payments.tmforge.json --to tm7 --out payments-with-template.tm7 --knowledge-base Custom.tb7
 ```
 
 ---
@@ -1127,8 +1114,20 @@ Build a model from a manifest. The whole model is built in memory and written **
 bad manifest never leaves a half-built model; re-running regenerates the model idempotently.
 
 ```text
-tmforge apply <manifest.json> [--out <model>] [--format <id>] [--force] [--dry-run] [--json]
+tmforge apply <manifest.json> [--out <model>] [--format <id>] [--workflow-ledger <analysis.json>] [--force] [--dry-run] [--json]
 ```
+
+For native output, `--workflow-ledger` verifies the declared flows against the generated graph and embeds a compact
+workflow guide for Studio. `--dry-run` also checks the guide without writing a file. Without the option, model generation is unchanged.
+
+To migrate an **existing** native model without rebuilding its diagram, template, or threat register:
+
+```bash
+tmforge import-workflows model.tm7 --ledger analysis.json --out model.workflows.tm7
+```
+
+The output must be a new `.tm7` file. A mismatched inventory, direction, sheet, label, or unsupported path/link
+is rejected before publication. Reviewers need only the resulting native file; the ledger remains the authoring source.
 
 | Option | Meaning |
 | --- | --- |
@@ -1142,6 +1141,14 @@ tmforge apply model.json --out model.tm7
 tmforge apply model.json --dry-run
 ```
 
+Keep names short and put reviewer prose in `props.ReviewContext` on a boundary, element, or flow. The same key works with `set --property` without `--force`. For example, a manifest flow can contain:
+
+```json
+{"alias":"audit-event","from":"api","to":"audit","name":"Write audit event","props":{"ReviewContext":"Intent: support can reconstruct an order change. Unknown: whether the order waits for the audit write."}}
+```
+
+`export` retains this text. HTML and Markdown model reports show it with the object and use the actual endpoints for flows. Diagram-only SVG keeps the short label.
+
 Shapes go exactly where the manifest asks, but a flow's label has no coordinates to declare: the tool
 draws the name on the connector itself, so two flows between one pair of elements would print their
 names on the same spot. Every write to `.tm7` therefore places the labels for you, adjusting only the
@@ -1149,7 +1156,7 @@ connectors' curve handles — nothing the analysis reads, and never a label some
 Run [`tmforge layout --check`](#layout) on the result to confirm none is still covered.
 
 A manifest is a model's *source*, not a model. The read-only verbs (`open`, `list`, `show`,
-`analyze`, …) take a model file, so pointing one at a manifest reports that and names the `apply`
+`analyze`, ...) take a model file, so pointing one at a manifest reports that and names the `apply`
 command to run first. The same recognition lets **Studio** open a manifest directly — see
 [Importing and exporting](studio-guide.md#opening-an-authoring-manifest).
 
@@ -1222,9 +1229,8 @@ every other file access, so an agent cannot load rules from outside `--root`.
 
 #### Grounding resources
 
-Clients with resource support can use `resources/list` and `resources/read` to obtain the same
-grounding without invoking a tool. Existing grounding tools keep their names and result shapes and
-remain supported for at least one release after this addition; resource support is optional.
+Use `resources/list` and `resources/read` to discover catalogs, or call the corresponding tools if
+your client does not support resources.
 
 | Resource URI | Content |
 | --- | --- |
@@ -1299,8 +1305,8 @@ protocol owns stdout; all diagnostics go to stderr.
 They accept paths inside `--root`; absolute paths are allowed only when they resolve inside that same
 root. The server canonicalizes every existing path component and follows symbolic links only when
 their final target remains inside the root. A missing intermediate directory is rejected rather than
-created implicitly. `save` writes only exact extensions registered by writable model formats:
-`.tm7`, `.tmforge.json`, `.drawio`, and `.vsdx`; an explicit format cannot override a mismatched or
+created implicitly. `save` writes only registered writable extensions: `.tm7`, `.tmforge.json`,
+`.drawio`, `.vsdx`, or `.threatdragon.json`. An explicit format cannot override a mismatched or
 non-model extension. Save streams into a fresh same-directory temporary file and atomically replaces
 the destination, so an existing hard link is not truncated through to another pathname and an
 oversized or failed conversion leaves no partial output. The result returned to the agent contains
@@ -1315,13 +1321,8 @@ API operations retain their existing contracts. Generated findings, threats, and
 capped at 100,000 items, and generated report text at 32 Mi characters.
 ZIP model inputs are preflighted before package parsing (at most 4,096 entries, a 4 MiB central
 directory, and 1,024-byte entry names; prefixed and ZIP64 packages are rejected), and VSDX expanded
-content shares the read-byte budget. VSDX pages are imported/exported one at a time and threats are
-indexed once per export rather than scanned for every element.
-Deployers that accept untrusted MCP clients should also apply process/container memory limits;
-tool-level budgets take effect after the SDK has deserialized a request and are not a transport
-frame-size limit. Report generation also uses the existing in-memory
-report writers before the response-text cap is checked; the model budget bounds that work, while a
-future streaming report API could enforce the response cap during rendering.
+content shares the read-byte budget. Set process or container memory limits for untrusted clients:
+tool budgets are not transport frame-size limits, and report text is rendered before its size is checked.
 
 ---
 

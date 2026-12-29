@@ -1,0 +1,13 @@
+{
+  "id": "gcp",
+  "name": "Google Cloud Core",
+  "useSchemaDefaults": true,
+  "stencils": [
+    { "id": "gcp-cloud-run", "base": "process", "label": "Cloud Run", "category": "Compute", "blurb": "Managed service or job running a container", "tags": ["google cloud", "gcp", "serverless", "container", "cloud run"] },
+    { "id": "gcp-cloud-storage", "base": "datastore", "label": "Cloud Storage Bucket", "category": "Storage & Messaging", "blurb": "Bucket holding objects and their metadata", "tags": ["google cloud", "gcp", "gcs", "bucket", "object storage"] },
+    { "id": "gcp-pubsub-topic", "base": "datastore", "label": "Pub/Sub Topic", "category": "Storage & Messaging", "blurb": "Named destination for published messages", "tags": ["google cloud", "gcp", "pubsub", "publish", "subscribe", "topic", "messaging"] },
+    { "id": "gcp-cloud-sql", "base": "datastore", "label": "Cloud SQL", "category": "Storage & Messaging", "blurb": "Managed relational database", "tags": ["google cloud", "gcp", "sql", "database", "relational"] },
+    { "id": "gcp-service-account", "base": "external", "label": "Google Cloud Service Account", "category": "Identity & Boundaries", "blurb": "Principal used by a workload or service", "tags": ["google cloud", "gcp", "iam", "service account", "workload identity"] },
+    { "id": "gcp-project", "base": "boundary", "label": "Google Cloud Project", "category": "Identity & Boundaries", "blurb": "Project ownership and IAM policy scope", "tags": ["google cloud", "gcp", "project", "boundary", "resource hierarchy"] }
+  ]
+}

@@ -27,8 +27,8 @@ LISTING_KEYWORDS = [
     "trust-boundaries",
 ]
 REVIEW_NOTES = (
-    "Agent Plugins 1.0 package with Strider and two skills. The workflow adds an "
-    "evidence ledger, stable identities, complete STRIDE coverage checks, deterministic "
+    "Agent Plugins 1.0 package with Strider, an optional read-only architecture reviewer "
+    "and two skills. The workflow adds an evidence ledger, stable identities, STRIDE coverage checks, deterministic "
     "report rendering, and candidate validation for tmforge models. Python scripts use "
     "the standard library only. No hooks, bundled MCP servers, or embedded CLI binaries. "
     "A launcher downloads a version-pinned, checksum-verified CLI only after explicit "

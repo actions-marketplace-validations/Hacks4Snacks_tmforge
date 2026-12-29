@@ -214,7 +214,9 @@ namespace ThreatModelForge.Formats
                 Flows = diagrams.Count > 0 ? diagrams[0].Flows : Array.Empty<TmForgeJsonFlow>(),
                 Diagrams = diagrams.Count > 0 && (diagrams.Count > 1
                     || model.DrawingSurfaceList[0].Guid != DefaultSurfaceGuid
-                    || diagrams[0].Name != "Diagram 1") ? diagrams.ToArray() : null,
+                    || diagrams[0].Name != "Diagram 1")
+                        ? diagrams.ToArray()
+                        : null,
                 Analysis = analysis,
                 Threats = CollectTriage(model),
             };
@@ -651,6 +653,16 @@ namespace ThreatModelForge.Formats
                     connector = PreserveId(surface.Lines, connector, flow.Id);
                     editor.SetElementName(surface, connector, flow.Name ?? string.Empty);
                     ApplyProperties(surface.Lines[connector] as Entity, flow.Properties);
+                    if (flow.BendOffset is TmForgeJsonPoint bend)
+                    {
+                        ((Connector)surface.Lines[connector]).BendOffset = (bend.X, bend.Y);
+                    }
+
+                    if (flow.Waypoints is { Count: > 0 } points)
+                    {
+                        ((Connector)surface.Lines[connector]).Waypoints = points.Select(point => (point.X, point.Y)).ToArray();
+                    }
+
                     if (!string.IsNullOrEmpty(flow.Id))
                     {
                         originalIds?[connector] = flow.Id;
@@ -740,6 +752,8 @@ namespace ThreatModelForge.Formats
                     Source = connector.SourceGuid.ToString(),
                     Target = connector.TargetGuid.ToString(),
                     Name = DiagramElementHelper.GetName(connector),
+                    BendOffset = connector.BendOffset is { } bend ? new TmForgeJsonPoint { X = bend.X, Y = bend.Y } : null,
+                    Waypoints = connector.Waypoints?.Select(point => new TmForgeJsonPoint { X = point.X, Y = point.Y }).ToArray(),
                     Properties = DiagramElementHelper.GetCustomProperties(connector),
                 });
             }

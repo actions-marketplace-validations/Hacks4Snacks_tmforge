@@ -26,7 +26,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void EvaluateStencilTypeTest()
         {
-            Connector line1 = new ()
+            Connector line1 = new()
             {
                 Guid = Guid.NewGuid(),
                 SourceGuid = Guid.Empty,
@@ -38,7 +38,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {
@@ -53,7 +53,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             var context = new RuleEvaluationContext(model, writer);
             target.Evaluate(context);
             Assert.AreEqual(0, writer.Messages.Count);
@@ -66,7 +66,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void EvaluateModernProtocolInfersPortTest()
         {
-            Connector line1 = new ()
+            Connector line1 = new()
             {
                 Guid = Guid.NewGuid(),
                 SourceGuid = Guid.Empty,
@@ -79,7 +79,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {
@@ -94,7 +94,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             var context = new RuleEvaluationContext(model, writer);
             target.Evaluate(context);
             Assert.AreEqual(0, writer.Messages.Count);
@@ -106,7 +106,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void EvaluateCustomAttributeTest()
         {
-            Connector line1 = new ()
+            Connector line1 = new()
             {
                 Guid = Guid.NewGuid(),
                 SourceGuid = Guid.Empty,
@@ -119,7 +119,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {
@@ -134,7 +134,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             var context = new RuleEvaluationContext(model, writer);
             target.Evaluate(context);
             Assert.AreEqual(0, writer.Messages.Count);
@@ -146,7 +146,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void EvaluateCustomPortInNameTest()
         {
-            Connector line1 = new ()
+            Connector line1 = new()
             {
                 Guid = Guid.NewGuid(),
                 SourceGuid = Guid.Empty,
@@ -158,7 +158,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {
@@ -173,7 +173,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             var context = new RuleEvaluationContext(model, writer);
             target.Evaluate(context);
             Assert.AreEqual(0, writer.Messages.Count);
@@ -185,7 +185,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void EvaluateExplicitPortInNameTest()
         {
-            Connector line1 = new ()
+            Connector line1 = new()
             {
                 Guid = Guid.NewGuid(),
                 SourceGuid = Guid.Empty,
@@ -197,7 +197,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {
@@ -212,7 +212,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             var context = new RuleEvaluationContext(model, writer);
             target.Evaluate(context);
             Assert.AreEqual(0, writer.Messages.Count);
@@ -224,7 +224,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void EvaluateImplicitPortInNameTest()
         {
-            Connector line1 = new ()
+            Connector line1 = new()
             {
                 Guid = Guid.NewGuid(),
                 SourceGuid = Guid.Empty,
@@ -236,7 +236,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {
@@ -251,7 +251,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             var context = new RuleEvaluationContext(model, writer);
             target.Evaluate(context);
             Assert.AreEqual(0, writer.Messages.Count);

@@ -2,6 +2,7 @@ namespace ThreatModelForge.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
     using ThreatModelForge.Formats;
 
     /// <summary>The read-only comparison of two canonical model snapshots.</summary>
@@ -9,6 +10,10 @@ namespace ThreatModelForge.Engine
     {
         /// <summary>Gets whether both inputs could be compared structurally.</summary>
         public bool Success { get; init; }
+
+        /// <summary>Gets whether the requested decision comparison ran. Absent on legacy responses.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? DecisionsAvailable { get; init; }
 
         /// <summary>Gets the navigable changes in deterministic order.</summary>
         public IReadOnlyList<ModelReviewChangeDto> Changes { get; init; } = Array.Empty<ModelReviewChangeDto>();

@@ -3,6 +3,7 @@
   "name": "Azure",
   "stencils": [
     { "id": "azure-app-service", "base": "process", "label": "Azure App Service", "category": "Compute", "blurb": "Managed web app / API host", "tags": ["web", "api", "paas", "host", "webapp"] },
+    { "id": "azure-api-management", "base": "process", "label": "Azure API Management", "category": "Compute", "blurb": "Publishes APIs and mediates calls to backends", "tags": ["azure", "apim", "api gateway", "backend", "api policy"], "useSchemaDefaults": true },
     { "id": "azure-function", "base": "process", "label": "Azure Functions", "category": "Compute", "blurb": "Serverless compute", "tags": ["serverless", "faas", "functions", "event"] },
     { "id": "azure-aks", "base": "process", "label": "Azure Kubernetes Service", "category": "Compute", "blurb": "Managed Kubernetes", "tags": ["kubernetes", "k8s", "containers", "cluster"] },
     { "id": "azure-vm", "base": "process", "label": "Azure Virtual Machine", "category": "Compute", "blurb": "IaaS compute", "tags": ["iaas", "virtual machine", "server", "compute"] },

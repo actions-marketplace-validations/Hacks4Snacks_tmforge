@@ -39,7 +39,6 @@ namespace ThreatModelForge.Model
         public List<Note> Notes => this.notes ??= new List<Note>();
 
         /// <summary>Gets every threat instance, keyed by its composite instance key.</summary>
-        [DataMember(Name = "ThreatInstances", Order = 5)]
         public Dictionary<string, Threat> AllThreatsDictionary =>
             this.allThreats ??= new Dictionary<string, Threat>(StringComparer.OrdinalIgnoreCase);
 
@@ -62,6 +61,42 @@ namespace ThreatModelForge.Model
         /// <summary>Gets or sets the profile data, if any.</summary>
         [DataMember(Name = "Profile", Order = 10)]
         public ProfileData? Profile { get; set; }
+
+        [DataMember(Name = "ThreatInstances", Order = 5)]
+        private Dictionary<string, Threat> SerializedThreatInstances
+        {
+            get
+            {
+                Dictionary<string, Threat> instances = new Dictionary<string, Threat>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, Threat> entry in this.AllThreatsDictionary)
+                {
+                    Threat threat = entry.Value;
+                    bool project = string.Equals(entry.Key, threat.RegisterId, StringComparison.OrdinalIgnoreCase);
+                    instances.Add(project ? threat.NativeKey : entry.Key, project ? threat.ForNativeInteraction(entry.Key) : threat);
+                }
+
+                return instances;
+            }
+
+            set
+            {
+                foreach (KeyValuePair<string, Threat> entry in value)
+                {
+                    Threat threat = entry.Value;
+                    string key = entry.Key;
+                    if (threat.RegisterId is string id && string.Equals(key, threat.NativeKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        key = id;
+                        if (string.Equals(threat.InteractionKey, threat.NativeInteractionKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            threat.InteractionKey = id;
+                        }
+                    }
+
+                    this.AllThreatsDictionary.Add(key, threat);
+                }
+            }
+        }
 
         /// <summary>
         /// Loads a threat model from a <c>.tm7</c> file.

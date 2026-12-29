@@ -449,8 +449,8 @@ namespace ThreatModelForge.Formats
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
                 out double result)
-                ? (int)Math.Round(result)
-                : 0;
+                    ? (int)Math.Round(result)
+                    : 0;
         }
     }
 }

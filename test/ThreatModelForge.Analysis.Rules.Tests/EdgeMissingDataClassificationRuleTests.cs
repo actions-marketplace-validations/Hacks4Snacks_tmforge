@@ -46,7 +46,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 },
             };
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList =
                 {

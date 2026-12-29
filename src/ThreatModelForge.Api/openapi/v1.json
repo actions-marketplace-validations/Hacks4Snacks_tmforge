@@ -1466,6 +1466,9 @@
       "ModelCompareRequestDto": {
         "type": "object",
         "properties": {
+          "includeDecisions": {
+            "type": "boolean"
+          },
           "baseline": {
             "oneOf": [
               {
@@ -1493,6 +1496,12 @@
         "properties": {
           "success": {
             "type": "boolean"
+          },
+          "decisionsAvailable": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           },
           "changes": {
             "type": "array",
@@ -1533,6 +1542,12 @@
           },
           "section": {
             "type": "string"
+          },
+          "threatId": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "kind": {
             "type": "string"
@@ -2353,6 +2368,40 @@
               }
             ]
           },
+          "autoLabelOffset": {
+            "type": "boolean"
+          },
+          "bendOffset": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TmForgePointDto"
+              }
+            ]
+          },
+          "waypoints": {
+            "maxItems": 64,
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TmForgePointDto"
+            }
+          },
+          "labelAnchor": {
+            "maximum": 1,
+            "minimum": 0,
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
           "sourceHandle": {
             "type": [
               "null",
@@ -2406,6 +2455,16 @@
             "items": {
               "$ref": "#/components/schemas/Note"
             }
+          },
+          "workflowGuide": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowGuideDto"
+              }
+            ]
           },
           "elements": {
             "type": [
@@ -2473,6 +2532,85 @@
               "string"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "WorkflowBindingDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "sheet": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "WorkflowGuideDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowPathDto"
+            }
+          },
+          "bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowBindingDto"
+            }
+          }
+        }
+      },
+      "WorkflowLinkDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowPathDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "flowIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "links": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowLinkDto"
+            }
           }
         }
       }

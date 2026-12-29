@@ -4,6 +4,7 @@ namespace ThreatModelForge.Engine
     using System.Security.Cryptography;
     using System.Text;
     using System.Text.Json;
+    using System.Text.Json.Nodes;
     using System.Xml;
     using System.Xml.Linq;
     using System.Xml.Schema;
@@ -46,8 +47,13 @@ namespace ThreatModelForge.Engine
             using MemoryStream input = new MemoryStream(original, writable: false);
             ThreatModel native = ThreatModel.Load(input);
             XDocument before = Serialize(native);
-            StudioState? state = ReadState(retained, native);
-            TmForgeModelDto baseline = WithNativeThreatScopes(state?.Model ?? ModelDtoMapper.ToDto(native), native);
+            StudioState? state = ReadState(retained, native, out bool carriedGuide);
+            TmForgeModelDto baseline = RestoredCanvas(state?.Model ?? ModelDtoMapper.ToDto(native), native, state == null && carriedGuide);
+            if (edited.WorkflowGuide == null && baseline.WorkflowGuide != null)
+            {
+                edited = WithThreats(edited, edited.Threats, edited.Notes, baseline.WorkflowGuide);
+            }
+
             TranslateCoordinates(native, state, -1);
             XDocument editableBefore = Serialize(native);
             ThreatModel beforeProjection = ModelDtoMapper.ToModel(baseline);
@@ -94,10 +100,17 @@ namespace ThreatModelForge.Engine
             edited = WithoutDeletedThreats(edited, deletedThreatIds);
             ApplyThreats(native, previousThreats, edited.Threats, requested, rules, ruleErrors, deletedThreatIds);
 
-            bool viewChanged = !Same(View(baseline), View(edited));
-            if (XNode.DeepEquals(editableBefore, Serialize(native)) && !viewChanged && native.KnowledgeBase != null)
+            if (XNode.DeepEquals(editableBefore, Serialize(native)) && Same(View(baseline), View(edited)))
             {
-                return original.ToArray();
+                if (edited.WorkflowGuide != null && !Same(baseline.WorkflowGuide, edited.WorkflowGuide))
+                {
+                    return EmbedGuide(original, edited.WorkflowGuide);
+                }
+
+                if (native.KnowledgeBase != null)
+                {
+                    return original.ToArray();
+                }
             }
 
             Dictionary<Guid, TmForgePointDto> positions = native.DrawingSurfaceList.ToDictionary(page => page.Guid, Anchor);
@@ -141,7 +154,108 @@ namespace ThreatModelForge.Engine
         /// <param name="fallback">The native canvas projection.</param>
         /// <returns>The current Studio projection or the native projection after an external edit.</returns>
         internal static TmForgeModelDto RestoreView(byte[] content, ThreatModel native, TmForgeModelDto fallback)
-            => WithNativeThreatScopes(ReadState(ReadXml(content), native)?.Model ?? fallback, native);
+        {
+            StudioState? state = ReadState(ReadXml(content), native, out bool carriedGuide);
+            return RestoredCanvas(state?.Model ?? fallback, native, state == null && carriedGuide);
+        }
+
+        /// <summary>Restores authored routes before layout and returns a writer for just the resulting geometry changes.</summary>
+        /// <param name="path">The native document to patch.</param>
+        /// <param name="native">The loaded native model prior to layout.</param>
+        /// <param name="arranged">The pages being rearranged, or null for connector-only changes.</param>
+        /// <returns>An atomic save operation that leaves an unchanged document untouched.</returns>
+        internal static Action PrepareLayout(string path, ThreatModel native, IReadOnlyList<DrawingSurfaceModel>? arranged)
+        {
+            using FileStream input = File.OpenRead(path);
+            XDocument document = ReadXml(input);
+            XDocument before = Serialize(native);
+            StudioState? state = ReadState(document, native);
+            if (state?.Model != null)
+            {
+                var routes = ModelDtoMapper.ToModel(state.Model).DrawingSurfaceList
+                    .SelectMany(page => page.Lines.Values).OfType<Connector>().ToDictionary(flow => flow.Guid);
+                foreach (Connector flow in native.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>())
+                {
+                    if (routes.TryGetValue(flow.Guid, out Connector? route))
+                    {
+                        if (route.BendOffset.HasValue)
+                        {
+                            flow.BendOffset = route.BendOffset;
+                        }
+
+                        flow.Waypoints = route.Waypoints;
+                    }
+                }
+            }
+
+            return () =>
+            {
+                XDocument after = Serialize(native);
+                if (XNode.DeepEquals(before, after))
+                {
+                    return;
+                }
+
+                Patch(document.Root!, before.Root!, after.Root!);
+
+                // Never make an already stale view current. Preserve unknown view fields.
+                if (state != null && document.Root!.Element(StudioStateName) is XElement existing)
+                {
+                    JsonNode view = JsonNode.Parse(existing.Value, new JsonNodeOptions { PropertyNameCaseInsensitive = true })!;
+                    view["fingerprint"] = Fingerprint(native);
+                    if (arranged != null && view["model"] is JsonObject model)
+                    {
+                        UpdateLayoutBoxes(model, arranged, state);
+                    }
+
+                    existing.Value = view.ToJsonString();
+                }
+
+                AuthoringSupport.WriteAtomically(path, stream => document.Save(stream, SaveOptions.DisableFormatting));
+            };
+        }
+
+        internal static byte[] EmbedGuide(byte[] content, WorkflowGuideDto guide)
+        {
+            XDocument retained = ReadXml(content);
+            using MemoryStream input = new MemoryStream(content, writable: false);
+            ThreatModel native = ThreatModel.Load(input);
+            StudioState? state = ReadState(retained, native);
+            TmForgeModelDto canvas = state?.Model ?? ModelDtoMapper.ToDto(native);
+            if (Same(canvas.WorkflowGuide, guide))
+            {
+                return content.ToArray();
+            }
+
+            XElement? existing = retained.Root!.Element(StudioStateName);
+            if (state != null && existing != null)
+            {
+                JsonNode? preserved = JsonNode.Parse(existing.Value, new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+                JsonNode model = preserved?["model"] ?? throw new InvalidDataException("Invalid native Studio state.");
+                model["workflowGuide"] = JsonSerializer.SerializeToNode(guide, StateOptions);
+                existing.Value = preserved!.ToJsonString();
+            }
+            else
+            {
+                StudioState next = new StudioState { Fingerprint = Fingerprint(native), Model = WithThreats(canvas, canvas.Threats, canvas.Notes, guide) };
+                existing?.Remove();
+                retained.Root.Add(new XElement(StudioStateName, JsonSerializer.Serialize(next, StateOptions)));
+            }
+
+            using MemoryStream output = new MemoryStream();
+            using (XmlWriter writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), OmitXmlDeclaration = retained.Declaration == null, NewLineHandling = NewLineHandling.None }))
+            {
+                retained.Save(writer);
+            }
+
+            byte[] result = output.ToArray();
+            if (result.Length > JsonDocumentPreflight.MaxBytes || !Same(EngineService.ReadModel(result, Tm7Format.FormatId).WorkflowGuide, guide))
+            {
+                throw new InvalidDataException("The workflow guide could not be verified in the standalone native model.");
+            }
+
+            return result;
+        }
 
         /// <summary>Writes a new TM7 while retaining presentation unavailable in MTMT's model.</summary>
         /// <param name="model">The prepared native document.</param>
@@ -149,6 +263,17 @@ namespace ThreatModelForge.Engine
         /// <param name="output">The destination stream.</param>
         internal static void WriteNew(ThreatModel model, TmForgeModelDto canvas, Stream output)
         {
+            foreach (DrawingSurfaceModel page in model.DrawingSurfaceList)
+            {
+                LayoutOperations.RouteExport(page);
+            }
+
+            if (model.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>().Any(flow => flow.BendOffset.HasValue
+                && (flow.HandleX < 10 || flow.HandleX > 1990 || flow.HandleY < 10 || flow.HandleY > 2190)))
+            {
+                throw new InvalidDataException("The manual bend exceeds the native TM7 canvas. Move it closer to the endpoints or save as tmforge-json.");
+            }
+
             ThreatModel projected = ModelDtoMapper.ToModel(canvas);
             Dictionary<Guid, TmForgePointDto> positions = projected.DrawingSurfaceList.ToDictionary(page => page.Guid, Anchor);
             Dictionary<Guid, TmForgePointDto> offsets = model.DrawingSurfaceList.ToDictionary(page => page.Guid, page => new TmForgePointDto
@@ -156,9 +281,9 @@ namespace ThreatModelForge.Engine
                 X = Anchor(page).X - positions[page.Guid].X,
                 Y = Anchor(page).Y - positions[page.Guid].Y,
             });
-            bool needsState = canvas.Analysis != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
+            bool needsState = canvas.Analysis != null || canvas.WorkflowGuide != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
                 || (canvas.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? canvas.Flows ?? Array.Empty<TmForgeFlowDto>())
-                    .Any(flow => flow.LabelOffset != null || flow.SourceHandle != null || flow.TargetHandle != null);
+                    .Any(flow => flow.BendOffset != null || flow.Waypoints is { Count: > 0 } || flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
             if (!needsState)
             {
                 model.Save(output);
@@ -176,6 +301,27 @@ namespace ThreatModelForge.Engine
                 Encoding = new UTF8Encoding(false), OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.None, CloseOutput = false,
             });
             document.Save(writer);
+        }
+
+        private static void UpdateLayoutBoxes(JsonObject model, IReadOnlyList<DrawingSurfaceModel> arranged, StudioState state)
+        {
+            var boxes = arranged.SelectMany(page => page.Borders.Values.OfType<DrawingElement>()
+                .Select(box => (Box: box, Offset: state.Offsets.GetValueOrDefault(page.Guid)))).ToDictionary(entry => entry.Box.Guid);
+            IEnumerable<JsonNode?> pages = model["diagrams"]?.AsArray().AsEnumerable() ?? Enumerable.Empty<JsonNode?>();
+            foreach (JsonNode? page in pages.Append(model))
+            {
+                foreach (JsonObject element in page?["elements"]?.AsArray().OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
+                {
+                    if (element["id"]?.GetValue<string>() is string id
+                        && boxes.TryGetValue(Guid.TryParse(id, out Guid guid) ? guid : DeterministicGuid.FromElementId(id), out var entry))
+                    {
+                        element["x"] = entry.Box.Left - (entry.Offset?.X ?? 0);
+                        element["y"] = entry.Box.Top - (entry.Offset?.Y ?? 0);
+                        element["width"] = entry.Box.Width;
+                        element["height"] = entry.Box.Height;
+                    }
+                }
+            }
         }
 
         private static void PreserveAddedDefinitions(ThreatModel target, ThreatModel saved)
@@ -212,8 +358,13 @@ namespace ThreatModelForge.Engine
             }
         }
 
-        private static TmForgeModelDto WithNativeThreatScopes(TmForgeModelDto canvas, ThreatModel native)
+        private static TmForgeModelDto RestoredCanvas(TmForgeModelDto canvas, ThreatModel native, bool staleGuide)
         {
+            if (staleGuide)
+            {
+                canvas = WithThreats(canvas, canvas.Threats, canvas.Notes, new WorkflowGuideDto { Version = 1, Stale = true });
+            }
+
             IReadOnlyList<Note>? notes = native.Notes.Count > 0 ? native.Notes.ToArray() : canvas.Notes;
             if (canvas.Threats == null)
             {
@@ -259,18 +410,22 @@ namespace ThreatModelForge.Engine
             return WithThreats(canvas, canvas.Threats?.Where(threat => !deleted.Contains(threat.Id)).ToArray(), canvas.Notes);
         }
 
-        private static TmForgeModelDto WithThreats(TmForgeModelDto canvas, IReadOnlyList<ThreatStateDto>? threats, IReadOnlyList<Note>? notes)
+        private static TmForgeModelDto WithThreats(TmForgeModelDto canvas, IReadOnlyList<ThreatStateDto>? threats, IReadOnlyList<Note>? notes, WorkflowGuideDto? guide = null)
         {
             return new TmForgeModelDto
             {
                 Schema = canvas.Schema, Version = canvas.Version, Metadata = canvas.Metadata, Notes = notes,
                 Diagrams = canvas.Diagrams, Elements = canvas.Elements, Flows = canvas.Flows, Analysis = canvas.Analysis,
-                Threats = threats,
+                Threats = threats, WorkflowGuide = guide ?? canvas.WorkflowGuide,
             };
         }
 
         private static StudioState? ReadState(XDocument document, ThreatModel native)
+            => ReadState(document, native, out _);
+
+        private static StudioState? ReadState(XDocument document, ThreatModel native, out bool carriedGuide)
         {
+            carriedGuide = false;
             XElement? element = document.Root?.Element(StudioStateName);
             if (element == null)
             {
@@ -293,6 +448,7 @@ namespace ThreatModelForge.Engine
                 throw new NotSupportedException("This TM7 contains a newer Studio state version. Update tmforge to edit it without losing that state.");
             }
 
+            carriedGuide = state.Model?.WorkflowGuide != null;
             if (state.Fingerprint != Fingerprint(native))
             {
                 return null;
@@ -307,6 +463,25 @@ namespace ThreatModelForge.Engine
             ThreatModel projected = ModelDtoMapper.ToModel(state.Model);
             TranslateCoordinates(projected, state, 1);
             _ = Serialize(projected);
+            Dictionary<Guid, Connector> nativeFlows = native.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>().ToDictionary(flow => flow.Guid);
+            foreach (Connector projectedFlow in projected.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>())
+            {
+                projectedFlow.Waypoints = null;
+                if (projectedFlow.BendOffset is not { } bend)
+                {
+                    continue;
+                }
+
+                if (!nativeFlows.TryGetValue(projectedFlow.Guid, out Connector? flow)
+                    || flow.HandleX != ((flow.SourceX + flow.TargetX) / 2) + (2 * bend.X)
+                    || flow.HandleY != ((flow.SourceY + flow.TargetY) / 2) + (2 * bend.Y))
+                {
+                    return null;
+                }
+
+                projectedFlow.BendOffset = null;
+            }
+
             TmForgeModelDto expected = ModelDtoMapper.ToDto(projected);
             TmForgeModelDto actual = ModelDtoMapper.ToDto(native);
             if (!Same(expected.Elements, actual.Elements) || !Same(expected.Flows, actual.Flows)
@@ -330,7 +505,7 @@ namespace ThreatModelForge.Engine
         {
             model.Analysis,
             Flows = (model.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? model.Flows ?? Array.Empty<TmForgeFlowDto>())
-                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.LabelOffset, flow.SourceHandle, flow.TargetHandle }),
+                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.BendOffset, flow.Waypoints, flow.LabelOffset, flow.AutoLabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
         };
 
         private static TmForgePointDto Anchor(DrawingSurfaceModel page)
@@ -509,6 +684,7 @@ namespace ThreatModelForge.Engine
 
         private static void UpdateConnectors(DrawingSurfaceModel native, IDictionary<Guid, object> baseline, DrawingSurfaceModel requested)
         {
+            HashSet<Guid> resets = new HashSet<Guid>();
             foreach (Connector flow in native.Lines.Values.OfType<Connector>())
             {
                 if (!baseline.TryGetValue(flow.Guid, out object? original))
@@ -548,11 +724,24 @@ namespace ThreatModelForge.Engine
                     (flow.TargetX, flow.TargetY) = MoveEndpoint(targetX, targetY, (DrawingElement)baseline[before.TargetGuid], (DrawingElement)requested.Borders[after.TargetGuid]);
                 }
 
-                if (sourceX != flow.SourceX || sourceY != flow.SourceY || targetX != flow.TargetX || targetY != flow.TargetY)
+                if (after.BendOffset.HasValue || before.BendOffset.HasValue)
+                {
+                    flow.BendOffset = after.BendOffset;
+                    if (!after.BendOffset.HasValue)
+                    {
+                        resets.Add(flow.Guid);
+                    }
+                }
+                else if (sourceX != flow.SourceX || sourceY != flow.SourceY || targetX != flow.TargetX || targetY != flow.TargetY)
                 {
                     flow.HandleX = handleX + ((flow.SourceX - sourceX + flow.TargetX - targetX) / 2);
                     flow.HandleY = handleY + ((flow.SourceY - sourceY + flow.TargetY - targetY) / 2);
                 }
+            }
+
+            if (resets.Count > 0)
+            {
+                DiagramLabels.DeconflictUnplaced(native, null, resets);
             }
         }
 
@@ -782,7 +971,8 @@ namespace ThreatModelForge.Engine
             }
 
             ThreatType? type = model.KnowledgeBase?.ThreatTypes.FirstOrDefault(item => string.Equals(item.Id, threat.TypeId, StringComparison.OrdinalIgnoreCase));
-            string? declared = key == "GeneratedDefaultTitle" ? type?.ShortTitle
+            string? declared = key == "GeneratedDefaultTitle"
+                ? type?.ShortTitle
                 : type?.PropertiesMetaData.FirstOrDefault(item => string.Equals(item.Name, "Priority", StringComparison.OrdinalIgnoreCase))?.Values.FirstOrDefault();
             return declared ?? throw new InvalidDataException("This threat has no recorded template default. Enter an explicit title or priority instead of clearing it.");
         }
@@ -830,6 +1020,11 @@ namespace ThreatModelForge.Engine
         private static XDocument ReadXml(byte[] content)
         {
             using MemoryStream stream = new MemoryStream(content, writable: false);
+            return ReadXml(stream);
+        }
+
+        private static XDocument ReadXml(Stream stream)
+        {
             XmlReaderSettings settings = new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
@@ -1029,7 +1224,16 @@ namespace ThreatModelForge.Engine
                 XElement? key = child.Elements().FirstOrDefault(element => element.Name == child.Name.Namespace + "Key")
                     ?? child.Elements().FirstOrDefault(element => element.Name.LocalName == "Guid" && element.Name.NamespaceName == "http://schemas.datacontract.org/2004/07/ThreatModeling.Model.Abstracts")
                     ?? (child.Name == XNamespace.Get("http://schemas.datacontract.org/2004/07/ThreatModeling.Model") + "Note"
-                        ? child.Element(child.Name.Namespace + "Id") : null);
+                        ? child.Element(child.Name.Namespace + "Id")
+                        : null);
+                if (parent.Name == XNamespace.Get("http://schemas.datacontract.org/2004/07/ThreatModeling.Model") + "ThreatInstances")
+                {
+                    XNamespace arrays = child.Name.Namespace;
+                    XNamespace knowledge = "http://schemas.datacontract.org/2004/07/ThreatModeling.KnowledgeBase";
+                    key = child.Element(arrays + "Value")?.Element(knowledge + "Properties")?.Elements()
+                        .FirstOrDefault(property => property.Element(arrays + "Key")?.Value == Threat.RegisterIdProperty)?.Element(arrays + "Value") ?? key;
+                }
+
                 if (key != null)
                 {
                     identity += ":" + (Guid.TryParse(key.Value, out Guid guid) ? guid.ToString("D") : key.Value);

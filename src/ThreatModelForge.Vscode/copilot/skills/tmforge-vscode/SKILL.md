@@ -46,7 +46,7 @@ content and evidence included in this conversation follow Copilot's data-handlin
    IDs, and allowed values; do not guess. The `rules` section lists built-in rules, not custom session packs.
 2. Build a manifest with `schema: "tmforge-manifest"`, `version: 1`, stable aliases for elements and flows,
    and `props` for property bags. Use short labels and evidence-backed properties. Let the engine place
-   the initial diagram; boundary geometry affects analysis, not just appearance.
+   the initial diagram; boundary geometry affects analysis, not just appearance. Add `props.ReviewContext` when the purpose would otherwise be unclear: explain what a component owns, why a flow reaches its receiver, or what trust changes at a boundary. Cite supporting evidence and label intent or unknowns; do not infer controls from this text.
 3. Call `tmforgeCreateModel`. It creates a separate unsaved `.tmforge.json`, never replaces an existing
    document, and returns its URI and draft status. Inspect that exact URI next.
 4. Read back the model and analysis before reporting success. Correct structural mistakes using the

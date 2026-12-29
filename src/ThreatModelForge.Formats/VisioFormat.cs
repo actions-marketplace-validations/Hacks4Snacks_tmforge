@@ -962,8 +962,8 @@ namespace ThreatModelForge.Formats
         {
             return cells.TryGetValue(key, out string? value)
                 && double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double result)
-                ? result
-                : 0.0;
+                    ? result
+                    : 0.0;
         }
 
         private static int ParseInt(string? value)

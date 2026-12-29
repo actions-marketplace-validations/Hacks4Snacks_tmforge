@@ -104,13 +104,7 @@ namespace ThreatModelForge.Analysis
             foreach (KeyValuePair<string, Threat> entry in model.AllThreatsDictionary)
             {
                 Threat threat = entry.Value;
-                string key = string.IsNullOrEmpty(threat.InteractionKey) ? entry.Key : threat.InteractionKey!;
-                if (ManualThreatId.IsManual(key) && string.IsNullOrEmpty(threat.TypeId))
-                {
-                    // Configure rejects null; IsUserDefined requires exactly BS plus a 36-character GUID.
-                    threat.TypeId = ManualThreatId.ToNativeTypeId(key);
-                }
-
+                threat.PrepareNativeIdentity(entry.Key);
                 threat.Properties ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, string?> projected = new Dictionary<string, string?>
                 {

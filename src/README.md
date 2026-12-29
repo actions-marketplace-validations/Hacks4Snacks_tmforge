@@ -35,7 +35,7 @@ renders it, editing mutates it, and the CLI and API expose it.
 ## Tests
 
 Tests live in [`../test`](../test), one `*.Tests` project per shipping library and
-application. Build and run the .NET suite from the repo root (Node.js 22.12+ is also required for
+application. Build and run the .NET suite from the repo root (a [supported Node.js LTS release](../docs/installation.md#from-source) is also required for
 the default Studio build):
 
 ```bash
@@ -49,7 +49,7 @@ in CI. `-p:BuildStudio=false` skips the SPA build for a .NET-only loop.
 ## VS Code Extension Development
 
 The extension's [README](ThreatModelForge.Vscode/README.md) covers installation and usage.
-Contributors need Node.js 22.12+, the repository's .NET SDK, and `wasm-tools` / `wasm-experimental`.
+Contributors need a [supported Node.js LTS release](../docs/installation.md#from-source), the repository's .NET SDK, and `wasm-tools` / `wasm-experimental`.
 From the repository root:
 
 ```bash
@@ -112,8 +112,11 @@ and update. Catalogs come from the bundled engine/schema; creation preflights an
 before opening a separate draft. Inspection uses current open-document text. Updates require an
 opaque version/content token and pass through Studio's queued, validating `WorkspaceEdit` path.
 Cancellation is checked before mutation. Tool inputs are capped at 8 MiB and chat results at 1 MiB.
-No Copilot extension dependency, proposed API, model request, shell command, or new runtime dependency
-is needed. `tmforge.copilot.enabled` controls contributions and is also checked at invocation.
+The four tools themselves require no model request, shell command, or new runtime dependency.
+The optional embedded assistant uses `vscode.lm.selectChatModels` on Send and streams replies over
+the existing webview bridge. It does not grant the model tool access. Studio validates approved
+proposals through the normal editor path. `tmforge.copilot.enabled` controls contributions and
+the assistant and is also checked at invocation.
 The skill's instruction to use tmforge tools is behavioral guidance, not a tool allowlist. The current
 agent retains its other tools; only tmforge tool calls receive these validation and revision checks.
 
@@ -121,8 +124,8 @@ The supported host minimum is 1.138.0. A 1.109.5 trial exposed untitled custom-e
 failures even though its contribution APIs exist; do not lower the minimum based on API availability
 alone. The release matrix reads the declared minimum from the manifest.
 
-The existing extension-host suite invokes the actual registered tools in an isolated profile, without
-a signed-in Copilot session or CLI plugin. Set `TMFORGE_TEST_COPILOT=1` for the focused tool checks.
+The extension-host suite invokes the actual registered tools and a scripted assistant model in an
+isolated profile, without a signed-in Copilot session or CLI plugin. Set `TMFORGE_TEST_COPILOT=1` for the focused checks.
 This verifies deterministic tool behavior, not an LLM's adherence or discovery in a signed-in chat.
 Before publishing, also verify the `/tmforge-vscode` entry, automatic skill loading, confirmation UI,
 and a synthetic create/inspect/update conversation in a clean Copilot-enabled profile. Do not use

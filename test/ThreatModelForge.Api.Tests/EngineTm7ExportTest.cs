@@ -4,6 +4,8 @@ namespace ThreatModelForge.Api.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Text.Json;
+    using System.Text.Json.Nodes;
     using System.Xml.Linq;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using ThreatModelForge.Engine;
@@ -30,6 +32,40 @@ namespace ThreatModelForge.Api.Tests
         public void ExportTm7EmbedsKnowledgeBase()
         {
             AssertEmbedsKnowledgeBase(Parse(EngineService.ExportTm7(ConnectedModel())));
+        }
+
+        /// <summary>A standalone native document carries declared navigation without a separate ledger.</summary>
+        [TestMethod]
+        public void NativeWorkflowGuideRoundTripsWithoutAnAnalysisLedger()
+        {
+            JsonSerializerOptions options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            JsonNode? model = JsonSerializer.SerializeToNode(ConnectedModel(), options);
+            Assert.IsNotNull(model);
+            JsonNode guide = JsonNode.Parse("""
+                {"version":1,"paths":[{"name":"Store request","flowIds":["f1"]}],
+                 "bindings":{"f1":{"source":"web","target":"db"}}}
+                """) ?? throw new InvalidOperationException();
+            model["workflowGuide"] = guide.DeepClone();
+            TmForgeModelDto? authored = model.Deserialize<TmForgeModelDto>(options);
+            Assert.IsNotNull(authored);
+            byte[] native = EngineService.ExportTm7(authored);
+            JsonNode? reopened = JsonSerializer.SerializeToNode(EngineService.ReadModel(native, "tm7"), options);
+            Assert.IsTrue(JsonNode.DeepEquals(guide, reopened?["workflowGuide"]));
+            Assert.IsNull(JsonSerializer.SerializeToNode(EngineService.ReadModel(EngineService.ExportTm7(ConnectedModel()), "tm7"), options)?["workflowGuide"]);
+            XDocument changed = Parse(native);
+            XElement state = changed.Descendants(XNamespace.Get("urn:tmforge:studio:v1") + "State").Single();
+            JsonObject savedState = JsonNode.Parse(state.Value)?.AsObject() ?? throw new InvalidOperationException();
+            savedState["fingerprint"] = "no-longer-matches";
+            state.Value = savedState.ToJsonString();
+            using MemoryStream external = new MemoryStream();
+            changed.Save(external);
+            byte[] externalBytes = external.ToArray();
+            TmForgeModelDto afterExternalEdit = EngineService.ReadModel(externalBytes, "tm7");
+            WorkflowGuideDto? stale = afterExternalEdit.WorkflowGuide;
+            Assert.IsNotNull(stale);
+            Assert.IsTrue(stale.Stale);
+            Assert.IsEmpty(stale.Paths);
+            CollectionAssert.AreEqual(externalBytes, EngineService.SaveTm7(externalBytes, afterExternalEdit));
         }
 
         /// <summary>

@@ -60,6 +60,24 @@ describe('shared layout integration', () => {
     expect(cleaned.edges[0].data?.properties).toEqual(edges[0].data?.properties);
   });
 
+  it('previews measured collisions without routing or displacing an authored label', () => {
+    const input = nodes();
+    input.push({ ...input[1], id: 'other', position: { x: 600, y: 400 } });
+    const edges: DfdEdge[] = [
+      { id: 'order', source: 'p', target: 'other', label: 'Place order' },
+      { id: 'audit', source: 'other', target: 'p', label: 'Write audit events', sourceHandle: 'l',
+        data: { labelOffset: { x: 20, y: -10 }, labelAnchor: 0.25, waypoints: [{ x: 250, y: 180 }] } },
+    ];
+    const preview = deconflictEdgeLabels(input, edges, 'preview', new Map([
+      ['order', { x: 200, y: 180, w: 90, h: 20 }],
+      ['audit', { x: 165, y: 190, w: 130, h: 20 }],
+    ]));
+    expect(preview[0].data?.labelOffsetOrigin).toBe('preview');
+    expect(preview[0].sourceHandle).toBeUndefined();
+    expect(preview[1]).toEqual(edges[1]);
+    expect(edges[0].data).toBeUndefined();
+  });
+
   it('refuses cyclic declared boundaries without recursing or changing the input', () => {
     const input = [
       { ...nodes()[0], id: 'a', data: { label: 'A', properties: { Boundary: 'b' } } },
@@ -145,11 +163,11 @@ describe('boundaryTitleRect', () => {
     expect(narrow.x + narrow.w).toBeLessThanOrEqual(130);
   });
 
-  it('fills the remaining width once the name wraps, matching how the pill is laid out', () => {
+  it('reserves space for the detail button when a boundary title wraps', () => {
     const long = 'Ironic pod network namespace (dual-homed) [network namespace]';
     const title = boundaryTitleRect({ x: 0, y: 0, w: 300, h: 400 }, long);
     expect(title.h).toBeGreaterThan(17); // it wraps...
-    expect(title.w).toBe(300 - 14); // ...so it is laid out at the full remaining width
+    expect(title.w).toBe(300 - 14 - 30);
     // A name that fits on one line only takes the width it needs.
     expect(boundaryTitleRect({ x: 0, y: 0, w: 300, h: 400 }, 'TB5').w).toBeLessThan(80);
   });
@@ -387,13 +405,8 @@ describe('deconflictEdgeLabels', () => {
     const edges = [edge('req', 'a', 'b'), edge('res', 'b', 'a')];
     const out = deconflictEdgeLabels(nodes, edges);
     const offsets = out.map((e) => e.data?.labelOffset ?? { x: 0, y: 0 });
-    // One label is pushed up, the other down; both stay horizontally on the line, and the pair is
-    // separated by at least a label height so they no longer overlap.
-    expect(offsets.every((o) => o.x === 0)).toBe(true);
-    const ys = offsets.map((o) => o.y).sort((p, q) => p - q);
-    expect(ys[0]).toBeLessThan(0);
-    expect(ys[0]).toBe(-ys[1]); // symmetric about the shared midpoint
-    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(22);
+    expect(offsets).toEqual([{ x: 0, y: 0 }, { x: 0, y: 0 }]);
+    expect(findEdgeLabelObjectOverlaps(nodes, out)).toEqual([]);
   });
 
   it('stacks two wide labels whose pills overlap even when their midpoints differ', () => {
@@ -444,28 +457,28 @@ describe('deconflictEdgeLabels', () => {
   });
 
   it('recomputes an automatic offset after object geometry changes', () => {
-    const automatic = {
+    const automatic: DfdEdge = {
       ...edge('req', 'a', 'b', { x: 0, y: -40 }),
-      data: { labelOffset: { x: 0, y: -40 }, autoLabelOffset: true },
+      data: { labelOffset: { x: 0, y: -40 }, labelOffsetOrigin: 'tidy' },
     };
     const obstacle = node('c', 'process', 'C', 220, 20, 120, 80);
 
     const [out] = deconflictEdgeLabels([...nodes, obstacle], [automatic]);
 
-    expect(out.data?.autoLabelOffset).toBe(true);
+    expect(out.data?.labelOffsetOrigin).toBe('tidy');
     expect(out.data?.labelOffset).not.toEqual({ x: 0, y: -40 });
   });
 
   it('clears a stale automatic offset when the label no longer needs one', () => {
-    const automatic = {
+    const automatic: DfdEdge = {
       ...edge('only', 'a', 'b', { x: 0, y: 40 }),
-      data: { labelOffset: { x: 0, y: 40 }, autoLabelOffset: true },
+      data: { labelOffset: { x: 0, y: 40 }, labelOffsetOrigin: 'tidy' },
     };
 
     const [out] = deconflictEdgeLabels(nodes, [automatic]);
 
     expect(out.data?.labelOffset).toBeUndefined();
-    expect(out.data?.autoLabelOffset).toBeUndefined();
+    expect(out.data?.labelOffsetOrigin).toBeUndefined();
   });
 
   it('keeps labels clear of a trust-boundary title strip', () => {
@@ -498,7 +511,7 @@ describe('deconflictEdgeLabels', () => {
     const placed = deconflictEdgeLabels(dense, routed);
 
     expect(findEdgeLabelObjectOverlaps(dense, placed)).toEqual([]);
-    expect(placed.every((flow) => flow.data?.autoLabelOffset)).toBe(true);
+    expect(placed.every((flow) => flow.data?.labelOffsetOrigin === 'tidy')).toBe(true);
   });
 
   it('is stable across repeated runs', () => {
@@ -600,7 +613,7 @@ describe('tidyGraph', () => {
     const out = tidyGraph(nodes, edges, 'exact');
     expect(out.nodes[0].width!).toBeGreaterThan(120);
     expect(out.nodes[1].height!).toBeGreaterThan(100);
-    expect(out.edges.some((e) => (e.data?.labelOffset?.y ?? 0) !== 0)).toBe(true);
+    expect(findEdgeLabelObjectOverlaps(out.nodes, out.edges)).toEqual([]);
     // Every component-to-component flow is routed through a pair of facing ports.
     expect(out.edges.every((e) => Boolean(e.sourceHandle) && Boolean(e.targetHandle))).toBe(true);
   });

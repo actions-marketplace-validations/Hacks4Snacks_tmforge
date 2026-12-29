@@ -2,12 +2,14 @@ namespace ThreatModelForge.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Text.Json;
     using ThreatModelForge.Analysis;
     using ThreatModelForge.Editing;
     using ThreatModelForge.Formats;
+    using ThreatModelForge.KnowledgeBase;
     using ThreatModelForge.Model;
 
     /// <summary>Projects existing model differences into a read-only, author-id review contract.</summary>
@@ -24,6 +26,11 @@ namespace ThreatModelForge.Engine
             {
                 diagnostics.Add(new DocumentDiagnostic { Code = "compare.missing-input", Message = "Both baseline and proposed models are required." });
                 return new ModelCompareResultDto { Diagnostics = diagnostics };
+            }
+
+            if (request.IncludeDecisions && (!ValidDecisions(request.Baseline, "baseline", diagnostics) || !ValidDecisions(request.Proposed, "proposed", diagnostics)))
+            {
+                return new ModelCompareResultDto { DecisionsAvailable = false, Diagnostics = diagnostics };
             }
 
             Snapshot? baseline = Read(request.Baseline, "baseline", diagnostics);
@@ -52,7 +59,7 @@ namespace ThreatModelForge.Engine
                 warnings.Add("Model metadata differs. Metadata fields are outside this structural and findings review.");
             }
 
-            if (!JsonElement.DeepEquals(
+            if (!request.IncludeDecisions && !JsonElement.DeepEquals(
                 JsonSerializer.SerializeToElement(request.Baseline.Notes ?? Array.Empty<Note>(), JsonOptions),
                 JsonSerializer.SerializeToElement(request.Proposed.Notes ?? Array.Empty<Note>(), JsonOptions)))
             {
@@ -61,7 +68,7 @@ namespace ThreatModelForge.Engine
 
             IEnumerable<ThreatStateDto> baselineThreats = (request.Baseline.Threats ?? Array.Empty<ThreatStateDto>()).OrderBy(threat => threat.Id, StringComparer.Ordinal);
             IEnumerable<ThreatStateDto> proposedThreats = (request.Proposed.Threats ?? Array.Empty<ThreatStateDto>()).OrderBy(threat => threat.Id, StringComparer.Ordinal);
-            if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(baselineThreats, JsonOptions), JsonSerializer.SerializeToElement(proposedThreats, JsonOptions)))
+            if (!request.IncludeDecisions && !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(baselineThreats, JsonOptions), JsonSerializer.SerializeToElement(proposedThreats, JsonOptions)))
             {
                 warnings.Add("Author-owned threat records differ. This review compares finding dispositions, not the full threat register (manual threats, text, priority, and orphaned triage).");
             }
@@ -119,6 +126,11 @@ namespace ThreatModelForge.Engine
 
             AnalysisDocumentDto before = EngineService.DescribeAnalysis(request.Baseline, rules);
             AnalysisDocumentDto after = EngineService.DescribeAnalysis(request.Proposed, rules);
+            if (request.IncludeDecisions)
+            {
+                AddDecisions(request.Baseline, request.Proposed, baseline, proposed, changes, warnings);
+            }
+
             bool baselineAvailable = CheckAnalysis(before, "baseline", diagnostics);
             bool proposedAvailable = CheckAnalysis(after, "proposed", diagnostics);
             bool available = baselineAvailable && proposedAvailable && sameSourceIds;
@@ -130,17 +142,17 @@ namespace ThreatModelForge.Engine
                 unchangedFindings = findings.Unchanged;
                 foreach (AnalysisFindingDto finding in findings.Introduced)
                 {
-                    changes.Add(FindingChange(null, finding, "introduced", baseline, proposed));
+                    changes.Add(FindingChange(null, finding, "introduced", baseline, proposed, request.IncludeDecisions));
                 }
 
                 foreach (AnalysisFindingDto finding in findings.Resolved)
                 {
-                    changes.Add(FindingChange(finding, null, "resolved", baseline, proposed));
+                    changes.Add(FindingChange(finding, null, "resolved", baseline, proposed, request.IncludeDecisions));
                 }
 
                 foreach (AnalysisFindingChange finding in findings.Reclassified)
                 {
-                    changes.Add(FindingChange(finding.Before, finding.After, "reclassified", baseline, proposed));
+                    changes.Add(FindingChange(finding.Before, finding.After, "reclassified", baseline, proposed, request.IncludeDecisions));
                 }
             }
 
@@ -153,6 +165,7 @@ namespace ThreatModelForge.Engine
             return new ModelCompareResultDto
             {
                 Success = true,
+                DecisionsAvailable = request.IncludeDecisions ? true : null,
                 Changes = changes.OrderBy(change => change.Section, StringComparer.Ordinal).ThenBy(change => change.Id, StringComparer.Ordinal).ToArray(),
                 FindingsAvailable = available,
                 UnchangedFindings = unchangedFindings,
@@ -294,6 +307,107 @@ namespace ThreatModelForge.Engine
             return targets.Distinct().Select(id => OriginalId(id, ids)).ToArray();
         }
 
+        private static bool ValidDecisions(TmForgeModelDto model, string side, List<DocumentDiagnostic> diagnostics)
+        {
+            HashSet<int> notes = new HashSet<int>();
+            HashSet<string> threats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if ((model.Notes ?? Array.Empty<Note>()).Any(note => note == null || !notes.Add(note.Id))
+                || (model.Threats ?? Array.Empty<ThreatStateDto>()).Any(entry => entry == null || string.IsNullOrWhiteSpace(entry.Id)
+                    || (entry.ElementIds?.Any(string.IsNullOrWhiteSpace) ?? false) || !threats.Add(DecisionKey(entry))))
+            {
+                JsonDocumentPreflight.Add(diagnostics, "compare.ambiguous-decision", "$." + side, "A note or threat has a missing or ambiguous identity. Resolve duplicate IDs before comparing decisions.");
+                return false;
+            }
+
+            return true;
+        }
+
+        private static string DecisionKey(ThreatStateDto entry)
+            => entry.Manual == true && ManualThreatId.TryCanonicalize(entry.Id, out string key, out _) ? key : entry.Id;
+
+        private static void AddDecisions(
+            TmForgeModelDto baseline,
+            TmForgeModelDto proposed,
+            Snapshot original,
+            Snapshot revised,
+            List<ModelReviewChangeDto> changes,
+            List<string> warnings)
+        {
+            Dictionary<int, Note> previousNotes = (baseline.Notes ?? Array.Empty<Note>()).ToDictionary(note => note.Id);
+            Dictionary<int, Note> currentNotes = (proposed.Notes ?? Array.Empty<Note>()).ToDictionary(note => note.Id);
+            foreach (int id in previousNotes.Keys.Union(currentNotes.Keys))
+            {
+                previousNotes.TryGetValue(id, out Note? before);
+                currentNotes.TryGetValue(id, out Note? after);
+                List<PropertyChange> fields = new List<PropertyChange>();
+                AddField(fields, "message", before?.Message, after?.Message);
+                AddField(fields, "author", before?.AddedBy, after?.AddedBy);
+                AddField(fields, "date", before?.Date.ToString("O", CultureInfo.InvariantCulture), after?.Date.ToString("O", CultureInfo.InvariantCulture));
+                if (fields.Count > 0)
+                {
+                    string number = id.ToString(CultureInfo.InvariantCulture);
+                    changes.Add(new ModelReviewChangeDto
+                    {
+                        Id = "decision:note:" + number,
+                        Section = "decisions",
+                        Kind = before == null ? "added" : after == null ? "removed" : "modified",
+                        ElementKind = "note",
+                        Title = "Model note " + number,
+                        Properties = fields,
+                    });
+                }
+            }
+
+            Dictionary<string, ThreatStateDto> previous = (baseline.Threats ?? Array.Empty<ThreatStateDto>()).ToDictionary(DecisionKey, StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, ThreatStateDto> current = (proposed.Threats ?? Array.Empty<ThreatStateDto>()).ToDictionary(DecisionKey, StringComparer.OrdinalIgnoreCase);
+            foreach (string id in previous.Keys.Union(current.Keys, StringComparer.OrdinalIgnoreCase))
+            {
+                previous.TryGetValue(id, out ThreatStateDto? before);
+                current.TryGetValue(id, out ThreatStateDto? after);
+                List<PropertyChange> fields = new List<PropertyChange>();
+                AddField(fields, "state", before?.State, after?.State);
+                AddField(fields, "justification", before?.Justification, after?.Justification);
+                AddField(fields, "priority", before?.Priority, after?.Priority);
+                AddField(fields, "mitigation", before?.Mitigation, after?.Mitigation);
+                AddField(fields, "title", before?.Title, after?.Title);
+                AddField(fields, "description", before?.Description, after?.Description);
+                AddField(fields, "category", before?.Category, after?.Category);
+                AddField(fields, "scope", original.ScopeText(before), revised.ScopeText(after));
+                if (fields.Count == 0)
+                {
+                    continue;
+                }
+
+                var left = original.DecisionScope(before, warnings);
+                var right = revised.DecisionScope(after, warnings);
+                string? subject = (right.Subject ?? left.Subject)?.Name;
+                changes.Add(new ModelReviewChangeDto
+                {
+                    Id = "decision:threat:" + id,
+                    Section = "decisions",
+                    Kind = before == null ? "added" : after == null ? "removed" : "modified",
+                    ThreatId = id,
+                    Title = after?.Title ?? before?.Title ?? (subject == null ? id : subject + ": " + id.Substring(id.IndexOf(':') + 1)),
+                    ElementKind = ManualThreatId.IsManual(id) ? "manual threat" : "threat decision",
+                    BaselineElementIds = left.Ids,
+                    ProposedElementIds = right.Ids,
+                    BaselinePageId = left.Subject == null ? null : OriginalId(left.Subject.DiagramId, original.Ids),
+                    ProposedPageId = right.Subject == null ? null : OriginalId(right.Subject.DiagramId, revised.Ids),
+                    BaselinePageName = left.Subject?.DiagramName,
+                    ProposedPageName = right.Subject?.DiagramName,
+                    Properties = fields,
+                });
+            }
+        }
+
+        private static void AddField(List<PropertyChange> fields, string key, string? before, string? after)
+        {
+            if (!string.Equals(before, after, StringComparison.Ordinal))
+            {
+                fields.Add(new PropertyChange { Key = key, From = before, To = after });
+            }
+        }
+
         private static bool CheckAnalysis(AnalysisDocumentDto analysis, string side, List<DocumentDiagnostic> diagnostics)
         {
             IEnumerable<string> failures = analysis.Diagnostics.Concat(analysis.Findings
@@ -309,13 +423,14 @@ namespace ThreatModelForge.Engine
             return available;
         }
 
-        private static ModelReviewChangeDto FindingChange(AnalysisFindingDto? before, AnalysisFindingDto? after, string kind, Snapshot baseline, Snapshot proposed)
+        private static ModelReviewChangeDto FindingChange(AnalysisFindingDto? before, AnalysisFindingDto? after, string kind, Snapshot baseline, Snapshot proposed, bool includeDecisions)
         {
             AnalysisFindingDto finding = after ?? before!;
             return new ModelReviewChangeDto
             {
                 Id = "finding:" + finding.Id,
                 Section = "findings",
+                ThreatId = includeDecisions ? finding.ThreatId : null,
                 Kind = kind,
                 Title = finding.Message,
                 RuleId = finding.RuleId,
@@ -357,6 +472,69 @@ namespace ThreatModelForge.Engine
             internal Dictionary<Guid, ElementDescriptor> Elements { get; }
 
             internal Dictionary<string, string> PageNames { get; }
+
+            internal string? ScopeText(ThreatStateDto? entry)
+            {
+                if (entry?.ElementIds is not { Count: > 0 } ids)
+                {
+                    return null;
+                }
+
+                if (GeneratedTarget(entry) is Guid target && this.Elements.TryGetValue(target, out ElementDescriptor? element))
+                {
+                    HashSet<string> implied = new HashSet<string>(Highlight(element, this.Ids, null), StringComparer.Ordinal);
+                    string[] explicitIds = ids.Select(key => OriginalId(ScopeGuid(key), this.Ids)).ToArray();
+                    if (explicitIds.Contains(OriginalId(target, this.Ids)) && explicitIds.All(implied.Contains))
+                    {
+                        return null;
+                    }
+                }
+
+                return JsonSerializer.Serialize(ids, JsonOptions);
+            }
+
+            internal (ElementDescriptor? Subject, IReadOnlyList<string> Ids) DecisionScope(ThreatStateDto? entry, List<string> warnings)
+            {
+                if (entry == null)
+                {
+                    return (null, Array.Empty<string>());
+                }
+
+                IReadOnlyList<string> targets = entry.ElementIds ?? Array.Empty<string>();
+                if (targets.Count == 0 && GeneratedTarget(entry) is Guid target)
+                {
+                    targets = new[] { target.ToString() };
+                }
+
+                List<string> highlights = new List<string>();
+                ElementDescriptor? subject = null;
+                foreach (string key in targets)
+                {
+                    Guid id = ScopeGuid(key);
+                    if (!this.Elements.TryGetValue(id, out ElementDescriptor? element))
+                    {
+                        warnings.Add("A decision refers to an unavailable object. Its original scope is retained.");
+                        continue;
+                    }
+
+                    if (subject == null || element.Kind == "flow")
+                    {
+                        subject = element;
+                    }
+
+                    highlights.AddRange(Highlight(element, this.Ids, null));
+                }
+
+                return (subject, highlights.Distinct(StringComparer.Ordinal).ToArray());
+            }
+
+            private static Guid? GeneratedTarget(ThreatStateDto entry)
+            {
+                int separator = entry.Id.IndexOf(':');
+                return entry.Manual != true && separator > 0 && Guid.TryParse(entry.Id.Substring(0, separator), out Guid target) ? target : null;
+            }
+
+            private static Guid ScopeGuid(string key) => Guid.TryParse(key, out Guid parsed) ? parsed : DeterministicGuid.FromElementId(key);
         }
     }
 }

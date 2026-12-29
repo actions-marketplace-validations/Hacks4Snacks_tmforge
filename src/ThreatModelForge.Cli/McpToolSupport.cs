@@ -22,7 +22,7 @@ namespace ThreatModelForge.Cli
             "A declarative threat-model manifest is a JSON object with these fields:\n" +
             "{\n" +
             "  \"name\": \"<model title>\",\n" +
-            "  \"boundaries\": [ { \"alias\": \"<stable id>\", \"name\": \"<label>\" } ],\n" +
+            "  \"boundaries\": [ { \"alias\": \"<stable id>\", \"name\": \"<label>\", \"props\": { \"ReviewContext\": \"<trust change>\" } } ],\n" +
             "  \"elements\": [ {\n" +
             "    \"alias\": \"<stable id>\",\n" +
             "    \"kind\": \"process | store | external\",   // omit when 'stencil' is set\n" +
@@ -45,6 +45,8 @@ namespace ThreatModelForge.Cli
             "Boundaries and elements accept optional integer \"x\"/\"y\" coordinates and \"width\"/\"height\" dimensions. " +
             "Supply coordinates as a pair and dimensions as a pair; omitted geometry uses deterministic placement. " +
             "Flows can declare an \"alias\" for stable connector identity and later edits.\n" +
+            "On any boundary, element, or flow, props.ReviewContext is optional plain text for reviewers. " +
+            "Explain purpose and distinguish design intent or unknowns from evidenced behavior; no force flag is needed.\n" +
             "Elements and flow endpoints are referenced by alias (or unique name), so the manifest needs no GUIDs " +
             "and round-trips with the export_manifest tool. Property values are validated against the property_schema " +
             "tool's catalog; pass force=true to store unknown names or values.";
@@ -280,6 +282,7 @@ namespace ThreatModelForge.Cli
                 {
                     budget.AddText(boundary.Alias);
                     budget.AddText(boundary.Name);
+                    budget.AddProperties(boundary.Props);
                 }
             }
 

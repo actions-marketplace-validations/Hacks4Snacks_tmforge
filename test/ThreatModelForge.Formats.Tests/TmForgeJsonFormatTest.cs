@@ -85,7 +85,7 @@ namespace ThreatModelForge.Formats.Tests
         {
             string json = SampleJson.Replace(
                 "\"name\":\"query\"",
-                "\"name\":\"query\",\"sourceHandle\":\"r\",\"targetHandle\":\"l\",\"labelOffset\":{\"x\":12,\"y\":4},\"properties\":{\"OrganizationPolicy\":\"Unknown\"}");
+                "\"name\":\"query\",\"sourceHandle\":\"r\",\"targetHandle\":\"l\",\"labelOffset\":{\"x\":12,\"y\":4},\"labelAnchor\":0.125,\"properties\":{\"OrganizationPolicy\":\"Unknown\"}");
 
             Assert.HasCount(0, JsonModelPreflight.Inspect(json));
             Assert.AreEqual(1, ReadJson(json).DrawingSurfaceList[0].Lines.Count);
@@ -110,6 +110,16 @@ namespace ThreatModelForge.Formats.Tests
         [DataRow("{\"elements\":[{\"id\":\"x\",\"width\":30}]}", "model.incomplete-size")]
         [DataRow("{\"elements\":[{\"id\":\"x\",\"width\":-1,\"height\":30}]}", "model.invalid-size")]
         [DataRow("{\"elements\":[{\"id\":\"x\",\"x\":0.5}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"labelAnchor\":1.01}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"labelAnchor\":-0.1}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"labelAnchor\":\"0.5\"}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"autoLabelOffset\":\"yes\"}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"bendOffset\":{\"x\":7}}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"bendOffset\":{\"x\":1.5,\"y\":4}}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"bendOffset\":{\"x\":-2147483648,\"y\":4}}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"waypoints\":[{\"x\":4}]}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"waypoints\":[{\"x\":-1000001,\"y\":0}]}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"waypoints\":[{\"x\":4,\"y\":2}],\"bendOffset\":{\"x\":0,\"y\":0}}]}", "input.invalid-value")]
         [DataRow("{\"elements\":[{\"id\":\"x\",\"properties\":{\"Protocol\":true}}]}", "input.invalid-value")]
         [DataRow("{\"diagrams\":[{\"id\":\"page\"},{\"id\":\"page\"}]}", "model.duplicate-id")]
         [DataRow("{\"diagrams\":[{\"id\":\"a\",\"elements\":[{\"id\":\"x\"}],\"flows\":[{\"id\":\"f\",\"source\":\"x\",\"target\":\"y\"}]},{\"id\":\"b\",\"elements\":[{\"id\":\"y\"}]}]}", "model.unresolved-endpoint")]

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { IEngineClient, MergeConflict } from './engineClient';
 import type { TmForgeModel } from './types';
 
@@ -29,7 +29,7 @@ function conflictKey(c: MergeConflict): string {
 }
 
 /** Sets one attribute on the element/flow with the given id (searches elements then flows). */
-function applyProperty(model: TmForgeModel, id: string, property: string, value: string): void {
+function applyProperty(model: Pick<TmForgeModel, 'elements' | 'flows'>, id: string, property: string, value: string): void {
   const element = model.elements.find((e) => e.id === id);
   if (element) {
     if (property === 'name') {
@@ -72,7 +72,15 @@ export function applyChoices(
     if (c.kind !== 'Property' || choices[conflictKey(c)] !== 'theirs') {
       continue;
     }
-    applyProperty(model, c.elementId, c.property, c.theirs ?? '');
+    if (model.diagrams?.length) {
+      for (const diagram of model.diagrams) applyProperty(diagram, c.elementId, c.property, c.theirs ?? '');
+    } else {
+      applyProperty(model, c.elementId, c.property, c.theirs ?? '');
+    }
+  }
+  if (model.diagrams?.length) {
+    model.elements = model.diagrams[0].elements;
+    model.flows = model.diagrams[0].flows;
   }
   return model;
 }
@@ -109,11 +117,27 @@ export function MergeResolveModal({ engine, onClose, onResolved }: MergeResolveM
   const [choices, setChoices] = useState<Record<string, 'ours' | 'theirs'>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const revision = useRef(0);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closeButton.current?.focus();
+    return () => { revision.current++; };
+  }, []);
+
+  const pick = (setFile: (file: File | null) => void, file: File | null) => {
+    revision.current++;
+    setFile(file);
+    setLoaded(null);
+    setChoices({});
+    setError(null);
+    setBusy(false);
+  };
 
   const compute = useCallback(async () => {
     if (!ours || !theirs) {
       return;
     }
+    const request = ++revision.current;
     setBusy(true);
     setError(null);
     try {
@@ -122,7 +146,9 @@ export function MergeResolveModal({ engine, onClose, onResolved }: MergeResolveM
         readModelFile(engine, ours),
         readModelFile(engine, theirs),
       ]);
+      if (request !== revision.current) return;
       const result = await engine.merge(b, o, t);
+      if (request !== revision.current) return;
       setLoaded({ merged: result.merged, conflicts: result.conflicts });
       // Default every conflict to 'ours' — what the engine kept.
       const initial: Record<string, 'ours' | 'theirs'> = {};
@@ -131,10 +157,11 @@ export function MergeResolveModal({ engine, onClose, onResolved }: MergeResolveM
       }
       setChoices(initial);
     } catch (err) {
+      if (request !== revision.current) return;
       setError(err instanceof Error ? err.message : 'Merge failed.');
       setLoaded(null);
     } finally {
-      setBusy(false);
+      if (request === revision.current) setBusy(false);
     }
   }, [engine, base, ours, theirs]);
 
@@ -156,24 +183,43 @@ export function MergeResolveModal({ engine, onClose, onResolved }: MergeResolveM
     if (!resolved) {
       return;
     }
+    const request = ++revision.current;
     setBusy(true);
     setError(null);
     try {
       const blob = await engine.convert(resolved, 'tm7');
-      downloadBlob(blob, 'merged.tm7');
+      if (request === revision.current) downloadBlob(blob, 'merged.tm7');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Export failed.');
+      if (request === revision.current) setError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
-      setBusy(false);
+      if (request === revision.current) setBusy(false);
     }
   }, [engine, resolved]);
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal aria-label="Merge models" onClick={onClose}>
+    <div className="modal-backdrop" role="dialog" aria-modal aria-label="Merge models" onClick={onClose}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onClose();
+        } else if (event.key === 'Tab') {
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)');
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }
+      }}>
       <div className="modal merge-modal" onClick={(e) => e.stopPropagation()}>
         <header className="merge-head">
           <h2>Merge models</h2>
-          <button className="btn btn-icon" aria-label="Close" onClick={onClose}>
+          <button ref={closeButton} className="btn btn-icon" aria-label="Close" onClick={onClose}>
             ✕
           </button>
         </header>
@@ -185,9 +231,9 @@ export function MergeResolveModal({ engine, onClose, onResolved }: MergeResolveM
         </p>
 
         <div className="merge-inputs">
-          <FilePick label="Base (common ancestor) — optional" file={base} onPick={setBase} />
-          <FilePick label="Ours (your version)" file={ours} onPick={setOurs} />
-          <FilePick label="Theirs (incoming)" file={theirs} onPick={setTheirs} />
+          <FilePick label="Base (common ancestor) — optional" file={base} onPick={file => pick(setBase, file)} />
+          <FilePick label="Ours (your version)" file={ours} onPick={file => pick(setOurs, file)} />
+          <FilePick label="Theirs (incoming)" file={theirs} onPick={file => pick(setTheirs, file)} />
         </div>
 
         {!base ? (

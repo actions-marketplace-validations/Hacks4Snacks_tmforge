@@ -228,7 +228,8 @@ namespace ThreatModelForge.Cli.Tests
                 Assert.AreEqual("--max-severity", words[5], command);
                 Assert.AreEqual("warning", words[6], command);
                 string[] args = words.Skip(2).Select(word => word.StartsWith("examples/", StringComparison.Ordinal)
-                    ? Path.Join(examples, word.Substring("examples/".Length)) : word).ToArray();
+                    ? Path.Join(examples, word.Substring("examples/".Length))
+                    : word).ToArray();
                 Assert.IsTrue(covered.Add(words[4]), "A duplicate command does not cover another pack.");
                 byte[] original = File.ReadAllBytes(args[0]);
                 Assert.AreEqual(2, Run(args), command);

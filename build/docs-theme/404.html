@@ -1,0 +1,8 @@
+{% extends "main.html" %}
+
+{% block htmltitle %}<title>Page not found - {{ config.site_name }}</title>{% endblock %}
+
+{% block guide_article %}
+  <h1 id="404-page-not-found">Page not found</h1>
+  <p><a href="{{ nav.homepage.url|url }}">Return to the documentation home</a>.</p>
+{% endblock %}

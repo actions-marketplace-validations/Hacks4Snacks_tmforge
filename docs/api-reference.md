@@ -1,30 +1,25 @@
 # Engine API reference
 
-The Threat Model Forge **engine API** exposes a small, versioned `/v1` HTTP surface over the real
-.NET engine, and serves the [Studio](studio-guide.md) single-page app from its root, so the API and
-UI ship as one hosted artifact.
+Use the `/v1` API to read a model, run analysis, convert formats, or download a report.
+Requests supply the model or file content; the server does not store it. For request and response
+types, see the [OpenAPI document](../src/ThreatModelForge.Api/openapi/v1.json) or `/openapi/v1.json` on your host.
 
-**The API has no built-in authentication or authorization and does not store submitted models.**
-Use a local listener or provide your own authenticated ingress for shared deployments. Read the
-[security posture](deployment.md#security-posture) for data-handling, input-limit, CORS, TLS, and
-resource-isolation responsibilities before exposing the service.
-
-The API contract is the single source of truth: the OpenAPI document at `/openapi/v1.json` is what
-Studio's typed client is generated from. A checked-in copy lives at
-[`src/ThreatModelForge.Api/openapi/v1.json`](../src/ThreatModelForge.Api/openapi/v1.json).
+**The API has no built-in authentication or authorization.** Bind it to loopback for local use.
+Follow the [deployment security guidance](deployment.md#security-posture) before sharing it.
 
 ## Run
 
 ```bash
-# From source: serves the built Studio SPA at the root.
-dotnet run --project src/ThreatModelForge.Api -- --urls http://localhost:5205
-
-# Container: the published engine API + Studio image (pulls on first run).
-docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/hacks4snacks/tmforge  # http://localhost:8080/
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/hacks4snacks/tmforge
 ```
 
-Any non-API path falls back to Studio's `index.html` (so client-side routes resolve), while `/v1`
-and `/openapi` are matched first.
+Open `http://localhost:8080/` for Studio. To try the API, run this from the repository root in
+another terminal. The response includes `findings`, `threats`, `rulePacks`, and `diagnostics`.
+
+```bash
+curl -fsS http://localhost:8080/v1/model/analysis \
+  -H 'Content-Type: application/json' --data-binary @examples/rule-packs/starter-model.tmforge.json
+```
 
 ## Endpoints
 
@@ -49,7 +44,7 @@ and `/openapi` are matched first.
 | `POST /v1/model/preflight?to=<format>` | Model | Check source bytes and optionally preview conversion losses without writing or analyzing. |
 | `POST /v1/model/recover/tm7` | Model | Explicitly create a canonical recovery copy without unresolved flows and their scoped threats. |
 | `POST /v1/model/manifest` | Model | Materialize a declarative authoring manifest into a model (the `tmforge apply` build). |
-| `POST /v1/model/compare` | Model | Read-only structural, boundary-crossing, and findings comparison of two canonical model snapshots. |
+| `POST /v1/model/compare` | Model | Read-only structure, boundary crossings, findings and optionally author-owned decision changes. |
 | `POST /v1/model/layout` | Model | Return geometry-only updates after preserving every boundary membership and actual flow crossing; unsafe candidates are refused atomically. |
 | `POST /v1/model/convert?to=<format>` | Model | Convert a model to another format. |
 | `POST /v1/model/export/tm7` | Model | Export a model as a `.tm7` file. |
@@ -75,11 +70,10 @@ The common application statuses are:
 | --- | --- | --- |
 | `400` | The request was unusable as sent. Retrying it unchanged cannot help. | Body that is not JSON; a missing `?to=`; an unregistered format id; content that is not valid base64; uploaded bytes that are not the format they claim to be. |
 | `404` | The path is not part of the `/v1` API, or the content was not recognized. | A mistyped endpoint; `POST /v1/detect` on bytes matching no known format. |
-| `500` | The server failed. This one is worth reporting. | Anything unexpected — the classification above is deliberately narrow, so a real fault is never disguised as your mistake. |
+| `500` | The server failed to process the request. | Unexpected engine or host failure. |
 
-Framework, web-server, and proxy rejections can use other statuses, such as `413` for a body limit
-or `415` for an unsupported content type. The input handler preserves a `BadHttpRequestException`'s
-status rather than converting every rejection to `400`; response shape can differ outside that handler.
+The host or proxy can also return `413` for an oversized body or `415` for an unsupported content type.
+Those responses may have a different shape.
 
 The `detail` of a `400` names what was unusable, so the request can be corrected without guesswork:
 
@@ -91,11 +85,6 @@ The `detail` of a `400` names what was unusable, so the request can be corrected
   "instance": "/v1/model/convert"
 }
 ```
-
-An unmatched path under `/v1` answers `404` as the API rather than falling through to the Studio's
-HTML shell, so a mistyped endpoint fails as a client error instead of returning a page a JSON client
-cannot parse. Non-file browser routes outside `/v1` fall back to the SPA; missing static asset paths
-are not guaranteed to return the HTML shell.
 
 ## Document preflight
 
@@ -110,15 +99,9 @@ diagnostics use JSONPath locations; foreign-reader failures may include a provid
 in their message. An assessment that finds input errors still returns HTTP **200** with
 `success: false`. Invalid request JSON or base64 remains an ordinary **400** problem response.
 
-Warnings indicate known omissions or changes, not security findings. Inspect them before calling
-`/v1/model/read` or `/v1/model/convert`; those existing response shapes are unchanged. For an import
-into Studio's canonical model, select `to=tmforge-json`. The limit is 8 MiB of decoded input and
-100 diagnostics; JSON readers also cap nesting at 64. The final diagnostic is an error when the
-diagnostic budget is exhausted, so a truncated result cannot look successful.
-
-The WASM `Preflight(contentBase64, formatId, targetFormat)` export returns the same result; empty
-strings omit the two format selections. MCP exposes `preflight(path, format?, to?)` with the existing
-workspace sandbox and archive limits. Neither operation accepts rule content or changes models.
+Read `success` and `diagnostics` before converting. Warnings describe possible data loss, not
+security findings. Limits are 8 MiB of decoded input, 64 levels of JSON nesting, and 100 diagnostics.
+An exhausted diagnostic budget is an error. Fix the reported problems and retry.
 
 ### Explicit TM7 recovery
 
@@ -148,15 +131,9 @@ saves. Undo must retain the pre-deletion native snapshot as well as the canvas a
 that snapshot as `contentBase64` when restoring deleted data. Clients that instead advance their
 source to the last saved document can omit `previousContentBase64`.
 
-The engine applies changes by stable identities and retains unedited native XML, including custom
-knowledge-base definitions and threat decisions. An unchanged valid model with a template returns
-the exact source bytes. Edited XML is semantically preserving, not necessarily byte-identical in
-formatting. Missing templates and definitions are supplied additively. Graph edits, page moves and
-kind changes preserve the remaining native data. Removing objects or flows deletes register entries
-whose native scope depends on them, including their triage and justifications. Page deletion removes
-page-scoped entries while retaining model-wide decisions. Unrelated threats remain unchanged.
-The saved canvas overlay is filtered to match; no deleted-ID list or retired register is persisted.
-Renames, page moves, property changes and unavailable or disabled rules do not trigger this cascade.
+An unchanged valid model with a template returns the original bytes. Edited saves preserve unrelated
+native XML, templates, and decisions, but can change formatting. Deleting an object, flow, or page
+removes threats and decisions scoped to it. Renames, moves, and disabled rules do not delete decisions.
 
 Model-wide notes use the canonical `notes` array with native `id`, `message`, `date`, and `addedBy`
 fields. A supplied array replaces the notes collection; `notes: []` explicitly clears it. Omitting
@@ -164,13 +141,9 @@ fields. A supplied array replaces the notes collection; `notes: []` explicitly c
 Note edits preserve unrelated XML and retain unrecognized fields on surviving notes by native ID.
 Recorded dates and authors are caller-owned; changing text does not refresh them automatically.
 
-Changed generated-threat decisions are materialized with the host's active rule bundle. Missing or
-mismatched expected packs block new generated threats, not unrelated preserving edits. Existing
-native/manual threats are never wholesale replaced by analysis. Studio view fields (`labelOffset`,
-`sourceHandle`, `targetHandle`) and analysis selections are retained in a versioned
-`urn:tmforge:studio:v1` XML extension. Whole-page normalization prepares native coordinates for MTMT;
-the extension restores the author's original canvas positions. A fingerprint and projection check
-invalidate stale state after external edits. Other editors may discard the extension.
+New generated threats require the expected rule packs; missing packs do not block unrelated diagram
+edits. Connector ports, label offsets and attachments, canvas positions, and analysis selections
+are stored in a Studio XML extension. Other editors may discard it.
 
 Malformed sources and edits that cannot be preserved safely return **400** with a reason, not a
 lossy fallback. The native source and output are limited to 8 MiB; XML DTDs are prohibited and XML
@@ -184,20 +157,15 @@ template and Studio presentation state; they cannot recover foreign data absent 
 
 ## One analysis action
 
-Findings and threats are the same detection: a threat is a finding from a rule that declares a threat
-category, kept for its lifecycle (open → mitigated → accepted). Asking for them separately makes the
-engine evaluate every enabled rule twice for one user action, so a UI that shows both should call
-`POST /v1/model/analysis`, which evaluates once and projects both:
+Use `POST /v1/model/analysis` when you need both findings and threats. Send canonical model JSON:
 
 ```bash
 curl -s -X POST http://localhost:8080/v1/model/analysis \
   -H 'Content-Type: application/json' --data @model.tmforge.json
-# { "findings": […], "threats": […], "rulePacks": […], "diagnostics": [] }
+# { "findings": [...], "threats": [...], "rulePacks": [...], "diagnostics": [] }
 ```
 
-`POST /v1/model/analyze` and `POST /v1/model/threats` remain available and return exactly what the
-combined action returns for their half; they exist for callers that genuinely need only one
-projection, and they do not materialize the other.
+Use `/v1/model/analyze` for findings only, or `/v1/model/threats` for the register only.
 
 ## Model comparison
 
@@ -226,12 +194,9 @@ Each change has a stable `id`, a `section` (`structure`, `crossings`, or `findin
 side-specific page ids/names preserve the caller's ids for navigation; an absent side has no target.
 Flow highlights include endpoints, and crossing highlights include changed boundaries.
 
-Structural differences reuse the identity-keyed model diff; names never substitute for identity.
-Page moves/names are included, while visual-only geometry is excluded. Crossing changes reuse the
-analyzer's geometric boundary calculation. Both inputs are analyzed once using the host's same
-trusted rule bundle and each input's disabled-rule selections. Finding identity and classification
-reuse the versioned analysis-document diff, so renaming does not churn findings and accepting a
-threat reclassifies it rather than resolving it.
+Objects match by ID, not name. Page moves and changed trust-boundary crossings are included;
+purely visual moves are not. Both snapshots are analyzed with the host's current rules and their
+own disabled selections. Accepting a threat reclassifies its finding; it does not resolve it.
 
 A missing expected pack, load diagnostic, or analysis failure sets `findingsAvailable: false` and
 returns **no findings changes**, while structural changes can remain available. Different source-id
@@ -239,18 +204,25 @@ representations of a shared object/page, such as aliases versus exported GUIDs, 
 comparison instead of manufacturing resolutions. Different effective rule selections warn because
 the resulting delta can reflect rule configuration rather than a changed security condition.
 
-This is not a complete document/register diff. Metadata, model notes, and author-owned threat-record differences
-produce warnings; manual threat content, priority, justification, and orphaned triage are not reviewed
-field by field. Preflight foreign source bytes with `to=tmforge-json` before reading them, and retain
+Add `"includeDecisions": true` beside `baseline` and `proposed` to request the `decisions` section.
+The default request keeps the original three sections and warns when notes or threat records differ.
+Check `decisionsAvailable` before interpreting zero rows: only `true` confirms coverage. Older engines
+can omit it. Decision comparison is independent of `findingsAvailable`; duplicate or missing record
+identities fail comparison rather than guessing at a pairing.
+
+Each `decision:note:<id>` or `decision:threat:<id>` row is `added`, `removed` or `modified`. `properties`
+contains only changed values: note message, author and date, or threat state, justification, priority,
+mitigation, title, description, category and scope. `from` or `to` can be null for an absent value.
+Use `threatId` to join a decision with its corresponding finding change. An acceptance is not a second
+risk. Unedited generated prose is not compared as an author decision. Model metadata is warning-only.
+
+Preflight foreign source bytes with `to=tmforge-json` before reading them, and retain
 those import-loss diagnostics with the review. The endpoint receives canonical snapshots, so it cannot
 recover or diagnose information already omitted by an earlier conversion.
 
 Limits per snapshot: 8 MiB of serialized canonical JSON, 32 pages, 1,024 elements, 2,048 flows, and
 1,000,000 flow/boundary pairs. The total change limit is 10,000, with refusal rather than truncation.
 No input model, file, rule selection, or stored triage is modified.
-
-The WASM `Compare(requestJson)` export uses the same contract and the module's active rule bundle.
-There is no browser-side comparison algorithm and no separate threat detection pass.
 
 ## Shared arrangement
 
@@ -266,14 +238,8 @@ For in-place cleanup, supply `positions: [{id,x,y,width,height}, ...]` for every
 selected pages. The engine validates those exact rectangles against the original
 model's memberships and crossings, recomputing connector endpoints but never re-layering the
 candidate. Partial, duplicate, unknown or out-of-bounds positions are refused.
-Studio's one-click Tidy uses only this validation path with the
-released cleanup algorithm; Studio does not request engine-generated rearrangement.
-
-Include text fitting in the proposed positions, not by resizing the input model first: the original geometry is
-the baseline against which memberships and crossings must be preserved. Unknown or duplicate ids,
-cross-page/dangling flows, boundary-ended flows, invalid geometry and excessive work are refused rather
-than normalized into a different model. No analysis rules are evaluated, and property bags and
-triage are not hydrated into the geometry candidate.
+Use the original geometry as the baseline; include any text-fit resizing in `positions`.
+Invalid topology, unsafe boundary changes, or excessive work cause refusal. Layout does not run analysis.
 
 The response is `{success,error,elements,pages,components,labelOverlaps}`. On success, `elements`
 contains only `{id,x,y,width,height}` keyed by the original author ids. Apply those rectangles to the
@@ -281,15 +247,8 @@ existing document; do not replace it. Pages, topology, properties, rule selectio
 state remain owned by the caller. A refusal returns HTTP `200` with `success: false`, a reason, and
 an empty `elements` array; malformed request JSON still receives the ordinary `400` problem response.
 
-All requested pages succeed or none do. The engine checks complete component membership, both
-connector endpoints' boundary sides, and crossing sets using the analyzer's boundary implementation.
-Overlapping regions are not assumed to be invalid; an arrangement that would drop a claim is refused.
-There is no force bypass. See the [CLI layout limits](cli-reference.md#layout) for computation bounds;
-canonical model dimensions and proposed rectangles must be at least 20 units in width and height.
-
-The WASM `Layout(requestJson)` export returns the identical contract. Studio retains client-side
-text measurement when computing the candidate, then visual routing and label deconfliction after
-the shared validation step.
+All requested pages succeed or none do. Element width and height must each be at least 20 units.
+See [layout limits](cli-reference.md#layout) for the other bounds.
 
 ## Custom rule packs
 
@@ -309,7 +268,7 @@ Confirm what actually loaded before trusting a clean run:
 
 ```bash
 curl http://localhost:8080/v1/rule-bundle
-# { "rulePacks": [ { "id": "corporate", "version": "2.1", "fingerprint": "sha256:…", "ruleCount": 12 } ],
+# { "rulePacks": [ { "id": "corporate", "version": "2.1", "fingerprint": "sha256:...", "ruleCount": 12 } ],
 #   "diagnostics": [] }
 ```
 
@@ -337,7 +296,13 @@ curl http://localhost:8080/v1/stencils         # authoring stencils
 
 ### Detect a format
 
-`POST /v1/detect` sniffs uploaded bytes and reports the matching format.
+`POST /v1/detect` takes a JSON object with `contentBase64`, not a multipart file. This example uses
+`jq` and the checked-in webshop model; the response identifies the format as `tm7`.
+
+```bash
+base64 < examples/webshop.tm7 | tr -d '\r\n' | jq -Rs '{contentBase64: .}' | \
+  curl -fsS http://localhost:8080/v1/detect -H 'Content-Type: application/json' --data-binary @-
+```
 
 ### Analyze a model
 
@@ -361,19 +326,19 @@ finding against a previous run. See
 {
   "schema": "tmforge-analysis",
   "version": 1,
-  "model":    { "name": "Payments", "fingerprint": "sha256:b5c79b9a…" },
-  "analyzer": { "name": "ThreatModelForge.Analysis", "version": "0.7.0.0", "fingerprint": "sha256:6f6d4de7…" },
+  "model":    { "name": "Payments", "fingerprint": "sha256:b5c79b9a..." },
+  "analyzer": { "name": "ThreatModelForge.Analysis", "version": "0.7.0.0", "fingerprint": "sha256:6f6d4de7..." },
   "rulePacks": [],
   "findings": [
     {
-      "id": "TM1013:7e3f1d52…:f1:0",
+      "id": "TM1013:7e3f1d52...:f1:0",
       "ruleId": "TM1013",
       "severity": "warning",
-      "message": "…",
-      "diagram": "7e3f1d52…",
+      "message": "...",
+      "diagram": "7e3f1d52...",
       "elementIds": ["f1"],
       "disposition": "generated-threat",
-      "threatId": "80f5b13b…:TM1013"
+      "threatId": "80f5b13b...:TM1013"
     }
   ],
   "diagnostics": []
@@ -391,18 +356,9 @@ Every finding carries exactly one **disposition**:
 | `hygiene` | The rule declares no threat category, so this is a modelling-quality observation, not a risk. |
 | `suppressed` | A suppression silenced it; it is recorded rather than dropped. |
 
-The four threat-bearing dispositions always carry a `threatId` that joins to
-`POST /v1/model/threats`; `hygiene` and `suppressed` never do. That separation is the point: a
-reviewer should not have to accept "this diagram has no trust boundary" as a *risk* in order to clear
-a gate.
-
-Two things make the document comparable between runs. The **fingerprints** let a consumer detect that
-a stored analysis no longer describes the model or rule selection in front of it — the model
-fingerprint covers the structural model only, so triaging a threat does not report the model as
-changed, while loading a pack or disabling a rule does move the analyzer fingerprint. And the document
-carries **no timestamp**, so two analyses of the same inputs are byte-identical and a diff shows only
-what actually changed. When a run happened is something CI already records; putting it here would cost
-the property the artifact exists for.
+The four threat-bearing dispositions have a `threatId` for lookup in `/v1/model/threats`;
+`hygiene` and `suppressed` do not. Use the structural model fingerprint and analyzer fingerprint
+to compare runs. The document omits timestamps; record the run time in your pipeline if needed.
 
 ### Generate threats
 
@@ -442,15 +398,12 @@ matches any threat the rules produce*.
 ### Convert / export
 
 ```bash
-# Convert (target chosen by the `to` query parameter):
-#   POST /v1/model/convert?to=drawio
-# Export a .tm7 specifically:
-#   POST /v1/model/export/tm7
+curl -fsS 'http://localhost:8080/v1/model/convert?to=drawio' -H 'Content-Type: application/json' \
+  --data-binary @examples/rule-packs/starter-model.tmforge.json -o starter.drawio
 ```
 
-Both `.tm7` paths embed the Threat Model Forge knowledge base and write typed properties, so the
-exported file opens in the Microsoft Threat Modeling Tool. See
-[Formats](formats.md#tm7-and-the-microsoft-threat-modeling-tool).
+To create a native copy, send the same model to `/v1/model/export/tm7` or `/v1/model/convert?to=tm7`.
+To preserve an existing native document, use [native TM7 saving](#native-tm7-saving) instead.
 
 ### Report
 
@@ -475,15 +428,13 @@ disabled selection. SVG is diagram-only and does not evaluate rules.
 
 ## OpenAPI & client generation
 
-The document is produced by the ASP.NET Core OpenAPI integration and served at `/openapi/v1.json`.
-After changing the `/v1` contract, refresh the checked-in copy so Studio's generated client stays in
-sync (Studio's `npm run gen:api` reads that file). See the
-[Studio guide](studio-guide.md#regenerating-the-api-client).
+Use `/openapi/v1.json` from the running host to generate a client for its version. For repository
+changes, see [regenerating the OpenAPI document](../src/ThreatModelForge.Api/README.md#regenerating-the-openapi-document)
+and [regenerating the Studio client](../src/ThreatModelForge.Studio/README.md#regenerate-the-api-client).
 
 ## Notes for hosting
 
-- The container listens on port **8080**. The source command above explicitly selects **5205**;
-  an unconfigured source run uses ASP.NET Core's default, not a project launch profile.
+- The container listens on port **8080**. When [running from source](installation.md#from-source), set the port with `--urls`.
 - The API permits CORS from `http://localhost:5199` in every environment; CORS is not access control.
 - Model processing is request-scoped, while configured rule packs are loaded at startup. Replicas
   must use the same rule configuration if callers expect consistent results. There is no built-in

@@ -33,9 +33,9 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void FromContextMergesWithDefaults()
         {
-            ThreatModel model = new ();
-            MockMessageWriter writer = new ();
-            RuleEvaluationContext context = new (model, writer, new Dictionary<string, string> { ["PROTOCOLS"] = "CoAP:5683" });
+            ThreatModel model = new();
+            MockMessageWriter writer = new();
+            RuleEvaluationContext context = new(model, writer, new Dictionary<string, string> { ["PROTOCOLS"] = "CoAP:5683" });
 
             ProtocolInfoSet set = ProtocolInfoSet.FromContext(context);
 

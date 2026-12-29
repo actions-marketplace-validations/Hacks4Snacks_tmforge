@@ -1,566 +1,557 @@
 # Studio guide
 
-**Studio** is the Threat Model Forge browser front end: a React single-page app whose data-flow-diagram
-(DFD) canvas is built on [React Flow](https://reactflow.dev). It uses the shared .NET engine over
-the versioned [`/v1` API](api-reference.md) or locally through WebAssembly. The API can serve Studio
-from its root; the static demo runs without an API. The [VS Code extension](../src/ThreatModelForge.Vscode/README.md)
-embeds the same editor with a local WASM engine and VS Code-owned file operations.
+Use Studio to draw a data-flow diagram, review findings on the diagram, and record threat decisions.
+Start with [drawing](#the-canvas), [reviewing findings](#validating-against-the-engine),
+[opening and saving files](#importing-and-exporting), or [sharing a model](#sharing-a-model-as-a-url).
 
 ## Launch Studio
 
-The fastest way to try Studio is the hosted, no-install
-**[browser demo](https://hacks4snacks.github.io/tmforge/)**, where the .NET engine runs entirely in
-your browser via WebAssembly.
+- **Browser:** [Open Studio](https://hacks4snacks.github.io/tmforge/). The public demo processes models in your browser.
+- **VS Code:** [Install the extension](../src/ThreatModelForge.Vscode/README.md) and open a `.tm7` or `.tmforge.json` file. Saves and Undo use VS Code's document history.
+- **Self-hosted:** [Run Studio and the API](deployment.md#api--studio). In this mode, the API receives the model for processing. The server has no built-in authentication.
 
-To run it locally, the engine API hosts Studio. The quickest way is the container image:
+Choose **Open File** for an existing model or start on the empty canvas. Above the diagram, choose
+**Design** for stencils, **Outline** for the current sheet, or **Workflows** for declared paths.
+On a narrow screen, **Stencils** and **Inspector** open alongside or below the diagram. **Canvas**
+closes the panel. **More commands** contains **Document**, **Export**, **Review**, and **Tidy**.
 
-```bash
-docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/hacks4snacks/tmforge  # http://localhost:8080/
-```
+Use **Search Studio** to find an element or flow across pages or run an action such as **Fit diagram**.
+Model matches appear before actions. Use the arrow keys and `Enter` to choose a result. In the browser,
+`Cmd+K` or `Ctrl+K` focuses search and `Escape` returns to the previous control. In VS Code, click
+the search field so the editor keeps its own keybindings.
 
-Or run the API from source, which serves the built SPA at its root:
+With an engine connected, choose **Explore webshop** on an empty canvas or find it in **Search Studio**
+with a model open. Choose **Play checkout** to watch the three-step checkout audit path. Close the
+walkthrough to compare the sample acceptance with its reclassified finding. The read-only example
+neither replaces your document nor adds an undo step.
 
-```bash
-dotnet run --project src/ThreatModelForge.Api -- --urls http://localhost:5205
-```
+Toolbar labels vary by release. If you see **Compare**, **Merge**, or **Notes** as separate buttons,
+use those where this guide says **Review > Compare**, **Review > Merge**, or **Document > Model notes**.
 
-See [Deployment](deployment.md#security-posture) before exposing the unauthenticated API to other users.
+## GitHub Copilot
+
+In VS Code, open Studio in a trusted workspace with GitHub Copilot access. The extension uses
+VS Code's model permission prompt. Set `tmforge.copilot.enabled` to `false` to disable the panel
+and the extension's Copilot tools. The [local browser launcher](../src/ThreatModelForge.Studio/README.md#local-copilot)
+provides the same panel using the GitHub Copilot SDK. The public demo and normal browser build do
+not include a Copilot service.
+
+Choose **Copilot** beside search, right-click a component, boundary or flow and choose **Ask Copilot**,
+or choose **Explain** on a finding. In the local browser launcher, opening the panel checks the
+GitHub account and available Copilot models. This can contact GitHub, but does not send a prompt,
+diagram, chat history or attachments. Check the connected account before sending.
+
+If signed out, choose **Sign in with GitHub**, then **Copy code** and **Open GitHub**. Enter the
+one-time code only at [github.com/login/device](https://github.com/login/device). Approving signs
+in GitHub CLI on this computer. Studio checks access again and opens chat automatically. **Cancel
+sign-in** or closing the panel stops a pending sign-in without signing out an existing account.
+
+For an expired code, sign in again for a new one. Use **Check again** after installing a missing
+prerequisite or changing account access. If your session expires while sending, the draft and
+attachments stay in the panel. Review them and choose **Send** again after reconnecting.
+
+- **Ask** streams an explanation. For example, select a flow and ask which evidence would confirm its protection.
+- **Edit** previews names, review context and catalog properties for the selection or current page. Choose **Edit entire model** for structural or document-wide changes.
+- **Draft** proposes a separate page with boundaries, components and flows from your description or attached sources. It does not send the current diagram.
+
+Edit and Draft require a connected engine and are unavailable during review or playback. **Reject**
+discards a proposal. **Accept** validates it and records one undoable edit. Changed documents require
+a fresh proposal. **Undo** uses the normal document history; VS Code Auto Save still applies.
+
+### Repair a workflow
+
+Choose **Edit** and **Edit entire model**. For example, ask: "I added a queue between Checkout and
+Orders. Reroute Submit through it and repair the Delivery workflow. Keep the other paths intact."
+Expand the proposed changes to compare values, then **Accept** or **Reject**. Studio rebuilds
+workflow bindings against the proposed pages and checks endpoints, step order and path links.
+An attached Strider ledger supplies path names, steps and links, not its evidence. Accepted path
+edits switch to the embedded guide; they do not modify the external ledger file.
+
+**Entire model** shares all pages, geometry, properties (including custom values), workflow paths,
+metadata, notes, analysis settings and persisted threat decisions. In **Edit**, it allows additions,
+deletions, rerouting, layout and changes to those document sections. Review risk decisions and
+rule changes carefully. In **Ask**, the same scope is read-only.
+
+### Conversation and privacy
+
+Before sending, check **Context sent to Copilot**. The selection or current page includes IDs, names,
+kinds, recognized catalog values and flow endpoint names. A finding includes its statement, severity,
+rule and available mitigation. **No model data** omits these. **Attach** includes the full text of up
+to five files you choose, such as source code and design notes, each up to 48 KB. Remove sensitive
+material first. Studio does not search the repository or give the model tools.
+
+The conversation follows the document across changes and selections. Studio keeps up to 20
+completed exchanges (256 KiB) in the browser tab session or VS Code webview state. Reloading the
+recovered workspace restores the discussion, not pending approvals or full-model permission.
+Opening another browser document starts a new session. Chat is not written to the diagram;
+**Clear chat** removes the current local conversation. Attachment contents and model snapshots
+are not saved separately in chat, but questions and replies can quote them.
+
+The next request can include recent questions, replies and proposal outcomes (up to 16 KiB).
+Uncheck **Include previous replies** to omit them. When switching to a narrower scope, broader
+history requires explicit opt-in. The current request takes priority over older replies. Requests
+and replies are each limited to 64 KiB. Submitted content is subject to GitHub Copilot's data policies.
 
 ## The canvas
 
-Studio gives you a DFD canvas with a stencil palette, an inspector, and engine-backed validation.
-
 ### Stencils
 
-Drag a stencil from the searchable, multi-pack palette onto the canvas. Stencils specialize these
-four DFD primitives:
+On an empty sheet, select a shape or the **Trust Boundary** label in the starter diagram to place
+just that stencil. The example connections are not added to your model. You can also select **Choose
+a stencil** to search the catalog, or drag a stencil to an exact position. Start with **Generic**:
 
-| Stencil | Represents |
+| To represent... | Choose |
 | --- | --- |
-| **Process** | Code that acts on data (a service, API, function). |
-| **Data Store** | Where data rests (database, queue, cache, bucket). |
-| **External Entity** | An actor or system outside your control (user, browser, third party). |
-| **Trust Boundary** | A resizable region where the trust level changes (VNet, DMZ, subnet). |
+| A service or function that processes data | **Process** |
+| A database, bucket, or queue | **Data Store** |
+| A person or system outside your control | **External Entity** |
+| A region with a different level of trust | **Trust Boundary** |
+
+Search by service or role, such as `aws queue`, `gcp bucket`, or `k8s webhook`. Use the arrow keys to
+choose a result, `Enter` to place it, or `Escape` to clear the search. Star a stencil for **Favorites**.
+Use **Packs** to hide or restore groups; hidden packs are excluded from search but this does not disable analysis rules.
+
+On a wide screen, **Collapse stencils** leaves a strip of favorites and generic stencils. Click or drag
+an icon to place it. **Expand stencils** restores your search. Studio remembers the collapsed state.
+
+### Boundaries and detail
+
+Draw one trust boundary fully inside another to nest them. Partial overlaps do not create a parent.
+For an explicit relationship, select the inner boundary's label and choose **Parent boundary** in the
+inspector. This sets `Boundary` without moving the drawing. The outline lists children under their
+parent. Dragging a boundary by its label moves its descendants and internal route points together.
+
+Outer frames are dotted and inner or standalone frames are dashed. Studio assigns colors automatically.
+Choose a **Boundary color** swatch to save a `BoundaryColor` override, or **Auto** to remove it.
+Colors identify boundaries; they do not indicate risk or grant trust.
+
+On a page with boundaries or service groups, use the controls above the diagram:
+
+| Control | What changes |
+| --- | --- |
+| **Zones** | Summarizes multiple components in a boundary while keeping its child zones distinct. |
+| **Services** | Combines components with the same **Service group** (`ServiceGroup`) within a single zone. A group is not a trust boundary. |
+| **Components** | Restores the editable shapes, ports and routes in their authored positions. |
+| **Overview** | Clears the selection and local overrides and fits the page. The starting level is Services for grouped pages and Components otherwise. |
+
+Use the button on a boundary to change just that region. **One card** folds an outer boundary and its
+descendants together. **Mixed** indicates local detail choices. Open a summary card to inspect its
+members or drill down. Select a connector label to see the individual flows, directions and crossings.
+A call between sibling zones crosses their individual boundaries, not their shared parent.
+
+Following a workflow step temporarily reveals its endpoints. Switching detail does not change the
+saved graph, undo history, analysis or threat references. Edit the **Service group** field on one or
+more components to define groups; clear it to ungroup them.
+
+### Architectural lenses
+
+On a populated sheet, use **Architectural lens** beside the detail controls. The default is
+**Architecture**. Switching lenses keeps your selection, zoom, and grouping. It does not edit the
+model, run analysis, or add an Undo step. Walkthroughs pause lens highlights until playback closes.
+
+| Lens | What it shows |
+| --- | --- |
+| **Architecture** | The normal diagram, without lens highlights. |
+| **Trust** | Flows crossing one or several boundaries. A flow counts once even if it crosses several zones. |
+| **Identity** | Running identity, authentication, store access controls, and flow identity or token scope. |
+| **Data** | Data stores, flow classifications, and recorded caching or storage properties. |
+| **Protection** | Recorded isolation, sanitization, authentication, encryption, access, signing, backup, and transport properties. |
+| **Evidence** | Direct citations from a matching [workflow ledger](#reviewing-a-large-model), distinguishing assumption-only and uncited subjects. A path citation does not apply to every step. |
+| **Changes** | The last successful [comparison](#comparing-model-revisions) against this canvas. Baseline-only removals appear in the list without a diagram target. |
+| **Decisions** | Saved decisions and manual threats, plus generated threats when analysis is current. Model-wide entries have no diagram target. |
+
+Select the count beside the lens to see the matching records. Select a category to filter the
+diagram, or search for a value such as `OAuth` or `Customer Content`. Select the same category
+again to remove that filter. A row with a diagram target takes you to the original object or flow,
+even inside a group. `Escape` closes the list. Switching sheets keeps the lens but clears its filters.
+Choose **Architecture** to return to the normal view.
+
+Counts refer to the original records, not the number of visible shapes. A folded service can
+include matches on its members and on flows between them. **Mixed** means its records have different
+states. **Not recorded** is different from an explicit `Unknown` or an explicit `No` or `None`.
+Recorded properties and citations do not verify that a control is effective.
+
+For **Changes**, choose **Compare with baseline**, open the baseline, keep the current canvas as
+the proposal, and choose **Compare**. Close the review to see the changes. Comparing two other files
+does not update this lens. Editing the model or changing the effective rules makes the comparison
+out of date. **N/A** means the lens has no usable source, not that there are zero matches.
 
 ### Drawing data flows
 
-Hover a node to reveal its ports, then drag from any port to another node. Connections use React
-Flow's **loose** mode, so a flow can start or end on any side of a node. You focus on the logical
-connection, not the geometry.
+1. Hover over the source to reveal its ports. Drag from a port to a port on the destination.
+2. Click a flow label or focus it and press `Enter` to select the flow. Double-click it to rename it. Set properties such as **Protocol** and **Port** in the inspector.
+3. Select the flow and drag its **diamond** to bend the line in either direction. Arrow keys nudge the focused diamond by one diagram unit, or ten with `Shift`. `Escape` cancels a drag; releasing it records one undo step.
+4. Use **Inspector > Line routing > Straighten** to pin a straight line, or **Reset route** to restore automatic routing (including parallel lanes). Double-clicking the diamond or pressing `Home` on it also resets the route.
+5. Drag the text box to move the label. To change where its dotted leader meets the connector without moving the text, drag the **round** handle along the line.
+
+With the round handle focused, an arrow key moves the attachment by 1%; `Shift` + arrow moves it by 10%.
+`Home` and `End` choose the source and target. `Escape` cancels a drag or rename. **Inspector > Label
+attachment > Reset to automatic** restores the default attachment. These layout edits do not change the connection or its analysis.
+
+For more than one turn, double-click a segment of the selected line to add a **waypoint**. You can also use
+**Inspector > Line routing > Add waypoint**; after the first point, this splits the longest segment.
+Drag the square handles to route the arrow around objects. Arrow keys nudge a focused square (`Shift` for ten
+units); `Delete`, `Backspace`, or a double-click removes just that corner. `Escape` cancels a drag. Each edit
+is undoable. Removing the last waypoint or choosing **Reset route** returns to automatic routing.
+
+Studio preserves the exact corners in canonical JSON and in its embedded `.tm7` layout. Microsoft Threat
+Modeling Tool displays a native connector between the same endpoints, not the Studio-only polyline.
+
+To reconnect a flow, select just that line, either on the canvas or in **Outline** if the lines overlap.
+Drag the outlined ring just outside its source or destination onto another port. Other flows sharing the
+original port stay attached. **Undo** restores the previous connection.
 
 ### Editing
 
 | Action | How |
 | --- | --- |
-| Rename a node or flow | Double-click it and type. |
-| Select several objects | Hold `Cmd` (`Ctrl` on Windows/Linux) and click, or drag a selection box with `Shift`. |
-| Delete the selection | `Delete` key. Deleting an element takes its incident flows and scoped threats/decisions with it, as one undo step. |
-| Resize a trust boundary | Drag its handles (it's a resizable region). |
-| Tidy the diagram | Click **Tidy** to clean up the existing arrangement: fit text, separate overlaps, route flows and deconflict labels. The adjacent **Tidy options** menu offers offline **Labels only** with fixed rectangles. |
-| Pan / zoom | Drag the canvas / scroll; use the minimap and **fit** control to navigate. |
-| Step through the flows | `Alt+↓` / `Alt+↑` selects the next / previous flow in the outline's order. |
-| Undo / redo | `Cmd+Z` / `Shift+Cmd+Z` for recorded edits; see the history limits below. |
+| Select several objects | `Cmd`-click (`Ctrl`-click on Windows/Linux), or hold `Shift` and drag a selection box. |
+| Copy or duplicate | `Cmd/Ctrl+C`, then `Cmd/Ctrl+V`, or `Cmd/Ctrl+D`. Connections between selected nodes are included; connections to other nodes are not. |
+| Delete | Press `Delete` or `Backspace`. Removing an object also removes its incident flows and their scoped threats and decisions. Undo restores them together. |
+| Resize a boundary | Select it and drag a resize handle. |
+| Pan, zoom, or see the whole page | Drag the canvas or use its zoom and **Fit view** controls. Select the zoom percentage to return to 100%. **Minimap** toggles the map. |
+| Undo or redo | Use the toolbar buttons or `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z`. |
 
-Arrangement applies to the **active page**, as one undo step. A failed or unsafe candidate changes
-nothing and consumes no undo step. If an edit or page switch occurs while the engine is working,
-the response is discarded rather than overwriting newer work. Repeating an unchanged arrangement is
-a no-op.
+Studio previews clear positions for overlapping flow labels on the active page (up to 512 shapes
+and 1,024 flows). This does not change authored positions, anchors, ports, routes or the saved file.
+Under **Tidy options**, use **Show original labels** to compare, **Preview clear labels** to restore
+the preview, or **Keep preview positions** to apply the adjustments as one undoable edit.
 
-**Tidy preserves the author's arrangement**, using the released Studio cleanup algorithm. It does
-not move an already horizontal sketch into graph layers or shrink boundaries around newly ordered
-groups. Objects move only as text fitting and overlap separation require. The engine validates the
-proposed rectangles without rearranging them again, so the boundary-safety checks still apply.
+**Tidy** fits text, separates overlaps, and routes flows on the active page in one undoable edit.
+It preserves trust-boundary membership and crossings. If it refuses a change, check the named
+flow or boundary, or use **Tidy options > Labels only** to keep all shapes in place. To generate
+a new arrangement instead, use [`tmforge layout`](cli-reference.md#layout).
 
-Studio does not offer full layout rearrangement. The CLI's explicit `layout` command remains
-available for callers that want to generate placement rather than tidy an existing drawing.
-
-The engine preserves the **actual geometric trust claims**, including all memberships when regions
-overlap; it never chooses one claim and discards another. If the candidate cannot preserve them,
-Studio explains the refusal. Use **Labels only**, or edit the boundary placement explicitly before
-trying again. Opening a file now preserves its shape and boundary rectangles: automatic import
-cleanup is limited to visual routing and label offsets. Text-fit sizing requires an explicit
-arrangement so importing a model cannot silently change analysis.
-
-A single-page model can still contain a detached flow. An imported connector whose source or target
-id is all zeros is not attached to an element. Tidy names the affected flow and endpoint; reconnect
-it in the source model, or remove the flow if it is unintended. Tidy never guesses the missing target
-or silently drops the connection. **Labels only** remains available without rearranging shapes.
+After **Tidy** or **Labels only**, save the model to keep those label positions when you reopen it in Studio.
+Running Tidy again can reposition those labels; labels you dragged by hand stay where you placed them.
 
 ### Pages
 
-A model can hold several diagrams. The **page tab strip** below the canvas lets you work across them:
+Click a page tab to switch diagrams. Use **+** to add a page, double-click a tab or press `F2` to
+rename it, and drag tabs to reorder them. The **×** deletes a page, its objects, and decisions scoped
+to them. You cannot delete the last page.
 
-| Action | How |
-| --- | --- |
-| Switch pages | Click a tab. |
-| Add a page | Click **+**. |
-| Rename a page | Double-click the tab (or press `F2`) and type. |
-| Reorder pages | Drag a tab. |
-| Delete a page | Click the tab's **×** (the last page can't be deleted). |
-
-Each page is an independent canvas. In the browser, undo records up to 50 edit snapshots for the
-current session; switching or adding pages or loading a model resets that history. Deletion snapshots
-include removed objects and their decisions, including page deletion. Recovery storage retains the
-workspace and active page when available, not the undo stack. Save to a file for durable storage.
-The VS Code extension uses VS Code's document undo/redo instead of this browser stack.
-
-Open File reads multi-page `.tm7`, `.drawio`, and Visio models through the active engine and shows
-each diagram on its own page; no prior CLI conversion is required.
+Browser Undo keeps the last 50 edits. Visiting a page does not consume history: Undo and Redo return
+to the page where the edit happened. Opening another model starts new history. Browser recovery can
+restore the workspace and active page, but not the ordinary undo stack. After **Document > Clear
+workspace**, you can still undo the clear after a reload if the workspace is still empty.
 
 ### Reviewing a large model
 
-A big diagram is drawn wherever the shapes fit, so on the canvas alone there is no reliable reading
-order: trust boundaries sit where they were placed rather than in sequence, and working out which
-flow follows which means tracing lines by eye. Two controls at the top-left of the canvas turn the
-same model into something you can read in order.
+Use **Go to flow** (`F#`, beside **Search Studio**) to browse all sheets by stable flow ID. Type `F8` for exact matches,
+not `F80`. Results show the sheet, connector label, and both endpoints. When a sheet-local number is also a stable ID
+elsewhere, the stable match comes first. Choose the row or press `Enter` to open its sheet and highlight the arrow
+and both ends. Ordinary canvas search also matches names, kinds, pages, and flow endpoints.
 
-**Find element** searches every element and flow across all pages by name or kind. Picking a result
-switches to its page, selects it, and frames it in view.
+**Workflows** appears when you [record a workflow](#recording-a-workflow), open a model with declared paths, or
+attach a matching ledger. It stays off the canvas for an unguided model. **Embedded in model** means no companion
+file is needed after reopening a guided `.tm7`. Choose a named path to see its steps;
+**Next** names the destination before moving. A **Continues on** link appears at the end of a path only when the author
+declared it. **Related view** opens context, not another execution step. **Back** returns to the originating step.
+Use **Review > Load workflow paths** to attach the matching Strider `analysis.json` (on a narrow screen, open **More commands** first).
+Then open **Workflows** and choose **Download guided .tm7 copy** to keep those paths. Attachment alone is temporary;
+the download does not overwrite the original. Only path names,
+stable flow IDs, endpoint/sheet bindings and explicit links are embedded, not the findings or evidence text.
+If the native state or a referenced step no longer matches, **Workflows** shows **Needs refresh**. Open it for the
+reason and choose **Refresh workflow paths**. Navigation stays disabled until the guide matches.
+Other editors may discard TMForge-specific state. A file with no declarations still supports **Go to flow**, not inferred workflows.
 
-**Outline** lists the page itself:
+**Outline** appears collapsed once the current sheet has an object, boundary, or flow; it is hidden on an empty sheet.
+Open it to browse the sheet's inventory or see objects grouped by boundary. This is not execution order. Select a row to
+inspect the object or both ends of a flow. **Model order** follows the file; **Name order** sorts by name.
+**Boundary-crossing only** filters the list without renumbering it. Use the previous/next controls or
+`Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights. Press `Escape`
+in the outline or workflow navigator to close it and return focus to its button.
 
-| Part | What it gives you |
-| --- | --- |
-| Flows | Every flow, numbered in the review order, with `source -> target` and the trust boundaries it crosses. |
-| Objects | Every process, data store, and external entity grouped under the trust boundary it sits in, with its kind and how many flows touch it — so an unconnected object or an empty boundary is obvious. |
-| Order | **Model order** lists things as the file stores them; **Name order** sorts by name with numbers compared as numbers, so `F2` comes before `F10`. Your choice is remembered. |
-| Boundary-crossing only | Hides the flows that stay inside one boundary. Positions do not renumber, so a flow keeps the same number whether or not the filter is on. |
+### Component Explorer
 
-Click any row to select it on the canvas, frame it, and highlight it the same way a picked finding is
-highlighted. A flow lights up together with both of its endpoints, so what it connects is obvious at
-a glance; clicking empty canvas clears the highlight. The selection runs both ways: selecting
-something on the canvas marks its row in the outline and scrolls the list to it.
+Select one process, data store, or external entity, then choose **Explore** in the inspector. On a
+narrow screen, open **Inspector** first. The component's review context and trust boundaries appear
+above its connections. Select a boundary to inspect it or a connected component to explore from there.
 
-The **◂ ▸** stepper (or `Alt+↓` / `Alt+↑` anywhere on the canvas) walks the flows one at a time in
-the listed order, wrapping at either end, so a review can be worked through flow by flow instead of
-hunted for. Each step also opens that flow in the inspector, so its properties are right there while
-you read it.
+**Reaches** follows outgoing arrows, **Reached from** follows incoming arrows, and **Both** follows
+either direction. Choose one, two, three, or **All** hops. Each component appears once, at its shortest
+distance on this sheet. Numbered badges show that distance on the diagram. Reachability describes
+modeled data transfers, not permissions. Services and zones temporarily open to reveal the selection.
 
-The outline groups an object by its authored `Boundary` property when it has one, and otherwise by
-the smallest boundary region containing its center. Arrangement instead preserves the complete
-geometry-derived membership set used for analysis. If a declared property disagrees with the
-drawing, resolve that disagreement explicitly rather than relying on Tidy to change the trust claim.
+Hover or keyboard-focus a connected component to highlight the shortest connections to it, including
+equally short alternatives. The footer shows both names and the hop count without zooming or moving
+the diagram. Leaving the row restores the full neighborhood. This preview is not a declared workflow.
+
+**Flows** lists individual incoming and outgoing arrows, including parallel connections and the
+boundaries each crosses. Select a row to inspect the flow or its play button to preview it.
+**Workflows** lists only declared paths that use those arrows. Play a path from the start or choose
+a numbered step, including repeated visits. Neither list changes when you change the hop limit.
+
+Saved threat decisions are available before analysis. **Analyze model** runs the existing checks and
+shows related threats, mitigations, and other findings for the component and its direct flows. When
+results are out of date, re-run analysis to refresh them. **Evidence** lists available citations from
+a matching attached ledger; they are not saved with the diagram.
+
+Choose **Properties** to resume editing. Exploring does not modify the model or add undo steps.
+
+### Recording a workflow
+
+On a sheet with arrows, choose **Review > Record workflow** (under **More commands** on narrow
+screens). To start with a particular arrow, select it and choose **Start workflow here** in the
+inspector. You can also use **New workflow** in an open **Workflows** panel.
+
+1. Give the workflow a unique name. Select an arrow, its label, or a flow in the list to add a step.
+2. Follow the dashed arrows. Each next flow starts at the previous receiver on the same sheet.
+    Numbers show the order you chose, including repeated visits. **Undo step** and **Redo step**
+    change the draft. To replace the rest of a path, select a step and choose **End at step**.
+3. To annotate a step, open **Flow note**. This edits the arrow's **Review context**, shared by
+    every occurrence in every workflow. The note is included in interactive HTML even when model
+    notes are excluded.
+4. Choose **Preview** to play the draft. Close playback to resume editing. **Cancel** discards
+    the draft, including note changes.
+5. **Save workflow** applies the path and its notes as one undoable model edit and opens
+    **Workflows**. Use the document's **Save** command to keep the guide in TM7 or TMForge JSON.
+    An [interactive HTML export](#sharing-an-interactive-model-offline) can play the paths offline
+    but cannot edit them.
+
+To explore an alternative, select a numbered step in **Workflows** and choose **Branch from step**.
+The new path starts with the steps through that point. By default the original links to it as a
+**Related view**. Under **Linked workflows**, choose **Continues on** for an explicit handoff to
+another path, including one on a different sheet. **Edit workflow** lets you change the sequence,
+rename the path, or delete it. Deleting a path removes its incoming links, not the diagram arrows.
+
+Recording needs no ledger. If one is attached, saving requires confirmation to replace the embedded
+paths with the edited copy and detach the ledger. The ledger file stays unchanged, and its evidence
+is not copied into the model.
+
+### Playing a walkthrough
+
+Open **Workflows**, choose a declared path and select **Play workflow**. For a diagram without a
+workflow, select a single arrow and choose **Play flow** in the inspector. Studio does not infer
+an execution order from the drawing.
+
+The marker follows the arrow from sender to receiver, including replies on a shared connector.
+The player shows the original flow name, endpoints, crossed boundaries and any **Review context**.
+Groups containing participants open for the duration of the walkthrough, so steps do not rearrange
+the diagram. **Focus path** hides unrelated objects and flows but retains enclosing boundaries.
+**Follow active step** frames just the current handoff.
+
+Pause and resume in place, choose a speed from 0.5x to 2x, or drag the step slider to pause at a
+specific step. With a player button focused, use `Left` or `Right` to step, `Home` or `End` to jump,
+and `Escape` to close. Playback stops at the final step. Choose **Replay walkthrough** or close the
+player to choose a linked continuation. Switching tabs pauses playback. With reduced motion enabled,
+steps advance with static highlights instead of a moving marker or animated camera.
+
+Playback is temporary. It does not edit the graph or add undo history. Changing the model, sheet
+or guide stops the current walkthrough.
 
 ### The inspector
 
-The right-hand panel edits the selected elements or flows. It is **schema-driven**: it lists a typed
-control for every property the engine declares for that primitive, so every property an analysis
-rule can read is reachable, and you can clear any finding without leaving the canvas. A data flow,
-for example, exposes **Protocol**, **Port**, **Channel**, **DataType**, **Algorithm**, **Identity**,
-and more; a process exposes **AuthenticationScheme**, **Isolation**, **SanitizesInput**, and so on.
-Enum and boolean properties render as dropdowns of canonical values (so the value always matches what
-the rules expect); free-form properties render as text fields. You can also add arbitrary custom
-properties below the typed ones.
+Select an object or flow to edit its properties. **Pin inspector** keeps the panel open without a
+selection. An imported **(unrecognized)** value stays unchanged until you replace or clear it.
+Use `Unknown` if you lack evidence for a control. `No` and `None` mean you checked and it is absent.
+[How rules treat unknown values](analysis-rules.md#unknown-and-the-three-states-of-a-control).
 
-Every control-like dropdown offers **Unknown** as its first value, and it is the default. Pick it when
-nobody has established the answer yet — it is different from `No`/`None`, which state that you checked
-and the control is not there. `Unknown` does **not** clear a finding: the rule still reports, and says
-the property is not evidenced rather than that the control is absent. See
-[`Unknown` and the three states of a control](analysis-rules.md#unknown-and-the-three-states-of-a-control).
+#### Review context
 
-#### Model notes
+Select a component, boundary, or arrow and enter **Review context**. Explain the responsibility a component owns, what a transfer enables its receiver to do, or which trust assumption changes at a boundary. Keep the diagram label short. The note stays with that object in native TM7 and canonical JSON. HTML model reports show it under the object's diagram, and Markdown model reports include it beside the object or flow. Clearing the field removes it.
 
-Choose **Notes** in the toolbar, or clear the canvas selection, to open **Model notes** in the
-inspector. **Add note** creates a model-wide note with multiline text and an optional author.
-Existing author names and recorded dates are retained; editing text does not reset the date.
-Use the delete button to remove a note. Notes support undo/redo and workspace recovery, including
-the VS Code editor's document history.
-
-Notes are saved in both `.tm7` and `.tmforge.json`, appear in the threat-model HTML report, and
-travel with shared model URLs. They do not alter analysis findings or risk-acceptance decisions.
-Diagram exports warn when notes cannot be retained; Threat Dragon export refuses notes it cannot
-represent. For per-object annotations, continue using custom properties.
+For example, on **Orders API → Audit Log**, an author might write: “Observed: the API emits an order-change event. Intent: support can reconstruct a change after the order is edited again. Unknown: whether checkout waits for the audit write.” Cite the source for an observation. An explanation is not proof of a control or a risk acceptance.
 
 #### Editing several objects at once
 
-Select any number of elements of the same kind, or any number of data flows, and the inspector edits
-all of them. Each control writes the whole selection in one step, so one change is one undo.
+Select objects of the same kind or select only flows. The inspector applies a property change to the
+whole selection in one Undo step. **(mixed)** means values differ; **(none)** removes that property
+from every selected object. Mixed kinds can be deleted together but cannot be edited together.
 
-A property the selection disagrees about shows as **(mixed)** rather than picking one object's value
-to display. `(mixed)` cannot be chosen, so simply opening the inspector on a mixed selection never
-flattens it — only a property you actually change is written, and the rest are left as they are.
-Clearing a property to **(none)** removes it from every selected object.
+#### Model notes
 
-Names are not offered across a selection: a name identifies one thing, so renaming several objects to
-the same string is not an edit worth making. Delete still applies to the whole selection.
-
-Two cases deliberately offer delete but no property editing:
-
-- **Mixed kinds** (say processes and data stores together). The same property name does not accept
-  the same values on every kind — `AuthenticationScheme` allows `Token` and `PublicKey` on an
-  external entity but not on a process — so one shared control would offer values the schema rejects
-  for part of the selection. Narrow the selection to one kind.
-- **Elements and flows together.** They have no properties in common at all.
-
-## Comparing model revisions
-
-Choose **Compare** in the toolbar to open **Model Review**, a separate read-only workspace.
-Select a **baseline** file, then compare it with the snapshot of your current canvas or choose a
-**proposed** file. Both sides accept the same model formats and explicitly versioned authoring
-manifests as Open File. Preflight blocks invalid input and requires confirmation for known import
-losses; acknowledged diagnostics stay visible beside the comparison.
-
-The change list has three categories:
-
-| Category | What is compared |
-| --- | --- |
-| Structure | Added/removed objects and pages; names, kinds, properties, flow endpoints, page names, and objects moving between pages. Added/removed objects include their attribute values. |
-| Boundary crossings | Flows whose geometry-derived set of crossed trust boundaries changed, including added/removed crossing flows. Pure layout changes are otherwise quiet. |
-| Findings | Introduced, resolved, and reclassified findings using stable finding ids; reclassification means severity or disposition changed. Unchanged findings are counted separately. |
-
-Select a change to highlight and frame its objects on both diagrams, with independent page selectors
-and pan/zoom controls. Flow changes include their endpoints; crossing changes also highlight the
-affected boundaries. A deleted object remains navigable on the baseline side. Filter the list by
-category or text, or step through it with the previous/next controls. Large lists show 100 rows at a
-time. On narrow screens the diagrams stack vertically.
-
-Both models are analyzed **now**, once each, with the same active engine and custom rule bundle,
-honoring each model's own disabled-rule settings. This is not a replay of historical analysis.
-Different effective rule selections produce a warning. Missing packs, failed analysis, or different
-source-id representations make the findings comparison explicitly **unavailable**, never an empty
-delta or a list of apparent resolutions. Objects match by stable identity, not name; unrelated
-identities and conversion losses are disclosed.
-
-Review does not compare the complete threat register, manual-threat content, priority, justification,
-model metadata, notes, or visual-only edits. Metadata, notes, and author-owned threat-record differences produce
-scope warnings. Accepting or mitigating a currently detected threat is a finding reclassification,
-not a resolved condition. Keep the original files for content outside the canonical model.
-
-Review never merges, saves, changes triage, or consumes editor undo history. Its file selections do
-not replace the working canvas or bind writable handles. Closing it returns to the existing editor;
-late results from an abandoned comparison are discarded. Compare requires a ready API or WASM engine.
-
-Each input is limited to 8 MiB, 32 pages, 1,024 elements, 2,048 flows, and 1,000,000 flow/boundary
-pairs. Comparisons exceeding 10,000 changes are refused rather than silently truncated. See the
-[comparison API](api-reference.md#model-comparison) for the shared result contract.
+Choose **Document > Model notes** to add a model-wide note and optional author. Choose **Selection**
+to return to the selected object's properties. Notes travel with native TM7, canonical JSON, share
+links, and HTML model reports. They do not change findings or record risk acceptance.
 
 ## Validating against the engine
 
-Click **Analyze** to analyze the whole model (every page) with the selected engine. HTTP mode sends
-the model to the configured API; WASM mode processes it locally. Findings come back
-and are **overlaid on the offending nodes and edges**, so you can see exactly what to fix. In a
-multi-page model, tabs that carry findings are badged. Click a threat or finding to narrow the overlay
-to only the objects it impacts and jump to their page. Open the inspector, set the missing property
-(e.g. a flow's protocol), and re-analyze.
+Open **Analysis Rules** (**Rules** on smaller screens) to choose checks before the first run, or choose **Analyze** to check all
+pages and open **Results**. Both tabs share the space normally used by the stencil palette. Switch
+between **Rules** and **Results** with the tabs or the left and right arrow keys while a tab has
+focus. Each list keeps its search, filters and scroll position. Switching tabs also keeps open rule
+help and unfinished threat edits.
 
-On startup Studio first probes HTTP, then tries a staged in-browser WASM engine. A static demo build
-skips the HTTP probe. If neither is available, offline authoring remains usable, but the offline
-fallback is not a full security analysis. Supply a working API or WASM engine to analyze. See
-[Analysis rules & CI](analysis-rules.md) for what the rules check.
+In **Rules**, the summary counts all enabled and disabled rules, including rules disabled by a
+pack. Search by rule ID, description or pack and combine **Status** and **Severity** to narrow the
+list. The match count reflects the filters, while the summary and pack counts cover the full
+catalog. Search temporarily opens matching packs. Clear the search to restore their previous
+expansion state, or choose **Reset filters** to clear the search and both filters.
+
+Select a pack name to expand or collapse it. Use its checkbox to turn the pack on or off without
+losing individual rule choices. Each rule or pack toggle has its own **Undo** and **Redo** step.
+If a toggle removes the focused row from a filtered list, focus moves to the next available
+checkbox, the previous one at the end of the list, or search if none remain.
+
+Choose **?** for the full check and available remediation. **Disabled** means the check is off.
+**Not evaluated** means there is no current analysis for the model. After the first run, changing
+rules refreshes the results in the background. Enabled checks show **Updating** during a run.
+Only a current analysis of an enabled check can show **No findings**.
+
+In **Results**, search by subject, rule, ID or evidence. Select a row to frame its subject and use
+**Properties** to inspect it. For a flow, both endpoints are highlighted. **Details** retains the
+full statement and IDs even when the row shows a shorter condition and next action.
+
+Select a result's rule ID to open its settings. Select a rule's finding count to see just the
+results from that rule, including generated threats. These views temporarily bypass list filters.
+**Back to rules** or **Back to results** retraces one link at a time, restoring the originating
+row, filters and scroll position. Manual threats have no rule link.
+
+On tablets, the queue and inspector take turns beside the diagram. On phones, switch between
+**Rules**, **Results**, **Diagram** and **Properties**. Choose **Results** or press `Escape` in the inspector to
+return to the selected row with the same filters. **Exit review** brings back the workspace and your
+minimap preference. Model-wide and unresolved findings do not invent a selection.
+
+Open **Analysis Results** (**Results** on smaller screens) above the diagram to revisit the last run without analyzing again.
+If the model has changed since the last run, choose **Re-run analysis**. The previous results stay
+available until a new run succeeds. When the engine is unavailable, you can still draw and save the
+current JSON workspace, but offline authoring does not check the model for security findings.
 
 ### Custom rule packs
 
-Open **Analysis Rules** and choose **Load rule pack…** to analyze against your own declarative pack
-(`*.tmrules.json`) alongside the built-in rules. The in-browser engine loads the pack locally — the
-file is never uploaded — and the panel then lists each pack that loaded with its id, version, rule
-count, and content fingerprint, plus any diagnostic the loader raised. A pack that fails to parse
-says so instead of quietly leaving you on the built-in rules.
-
-Loading a pack also **pins it in the model**: the saved `.tmforge.json` records the pack id and
-fingerprint, and native Studio saves retain that selection in the Studio XML extension. If Studio
-or a canonical-model analysis later runs without that pack, or the pack's content changed,
-analysis reports an error finding rather than looking clean. **Use built-in rules** clears both the
-loaded pack and the pin.
-
-When Studio is talking to a `/v1` API instead of the in-browser engine, rule packs are the server's
-configuration, so the loader reports that rather than pretending a local pack took effect — see
-[the API reference](api-reference.md#custom-rule-packs).
+In **Analysis Rules**, turn rules or packs on or off. With the local engine, choose **Load rule pack...**
+to add a `.tmrules.json` file. Studio records its ID and fingerprint in the model, not the pack itself.
+An invalid replacement leaves the previous pack in use. A missing or changed expected pack produces
+an error finding; **Use built-in rules** clears the custom pack and its pin. With a hosted API, ask the
+operator to [configure the pack on the server](api-reference.md#custom-rule-packs).
 
 ## Authoring & editing threats
 
-**Analyze** also returns the model's **STRIDE threat register** — the threat-bearing findings framed as
-threats, grouped by category. Each threat is **editable inline**: click **Edit** to set its
+Filter the register by **Page**, **State**, and **Severity**. A state filter shows threats only;
+**Unrated (manual)** finds author-created threats, which have a priority but no rule severity.
+**Details** shows the full statement, IDs, references, and recorded rationale.
 
-- **title** — your wording in place of the rule's; clear it to restore the rule's;
-- **state** — Open, Needs investigation, Mitigated, or Accepted (accepting reveals a justification field);
-- **priority** — Critical / High / Medium / Low;
-- **description** and **mitigation** notes.
+- Choose **Edit** to change a threat's title, state, priority, description, or mitigation. **Accepted** exposes a justification field. Clear a rule threat's title to restore the rule's wording; its category is read-only.
+- Choose **+ Add threat** for a risk the rules don't cover. Give it a title, choose a category, and select an object, a flow, or model-wide scope. You can delete manual threats.
+- **Apply changes** updates the model; **Cancel** discards the form edit. Neither writes the file. Closing Results preserves an unfinished edit.
 
-The **category** control is disabled for a rule-derived threat, and says so. Its category is what the
-analysis concluded, not an opinion held separately from the rules — editing it would record a claim
-the rule set does not support. A manual threat has no rule behind it, so its author owns its category
-as well as its title.
+**Save**, **Share model**, and exports of interactive models, assessments, diagrams, and findings
+apply a valid pending threat edit before producing output. If it is incomplete, Studio reopens
+Results and focuses the field to correct. No file or link is produced. Before exporting through
+**Model formats**, choose **Apply changes** yourself. Sharing and exporting do not mark the file
+saved. Accepting a threat records a decision; it does not make the underlying finding go away.
 
-Retitling a rule threat changes nothing a later run depends on: the rule keeps detecting it, and the
-threat keeps the identity that the analysis document, SARIF fingerprints, and the `.tm7` register key
-are all built on.
+## Sharing an interactive model offline
 
-Click **+ Add threat** to author a **manual threat** the rules do not detect: give it a title, a STRIDE
-category, and a scope — a specific element or flow, or model-wide. Manual threats are badged **Manual**
-and can be **deleted**; rule-derived threats cannot.
+Choose **Export > Interactive threat model** in browser Studio or VS Code. On a narrow screen,
+open **More commands** first. Review the contents, then choose **Download HTML**. Send the single
+`.interactive.html` file. The recipient opens it in a browser with JavaScript enabled, without a
+server, extension, or companion files. The file is a read-only snapshot, not an editable backup.
 
-Your edits and manual threats are **persisted on the model** and round-trip through `tmforge-json` into
-the `.tm7` register (see [Formats](formats.md#tmforge-json-canonical-wire-model)), so a threat you accept
-or author survives an export and opens in the Microsoft Threat Modeling Tool. The register itself is
-regenerated from the rules on demand — only your author-owned overlay (edits and manual threats) is
-stored on the wire.
+The viewer opens on the exported sheet. Use **Outline** or search to find an object or flow,
+switch detail levels, or select a component to explore connections. **Workflows** plays declared
+paths from the embedded guide or a matching attached ledger. Studio warns and omits mismatched
+paths. Individual flows can still be played. **Threats** opens the register; select a result to
+highlight its scope, or expand **Details** to read its mitigation and decision. **Model** lists
+the sheets, metadata, and any included notes.
 
-> **Editing a rule threat relies on stable element ids.** A rule threat's edit is keyed by the id of the
-> element it targets. Studio nodes keep stable ids, so edits persist across re-analysis; if you delete
-> and recreate the underlying element (giving it a new id), its rule threat is a fresh threat.
-> Explicit deletion also removes manual threats scoped to the deleted objects; model-wide and
-> unrelated manual threats remain. Undo restores the deleted decisions within the available history.
+The viewer opens in **Architecture**. It supports the [architectural lenses](#architectural-lenses)
+except **Changes**: no baseline is exported. **Evidence** requires the author to include citations.
+
+**Analysis:** Include current results or run the configured engine at export time. With analysis
+off or no engine available, the viewer shows saved threat decisions only. It does not run rules
+when opened or update after the original model changes.
+
+**Notes and citations:** Model notes (including authors) and attached ledger citations (including
+source locations) are separate opt-ins. The original ledger, native file, and Copilot session are
+not embedded.
+
+**Privacy:** Anyone with the HTML can read all exported sheets, properties, review context,
+metadata, and saved threat decisions. The file is not encrypted. Review it before distribution.
+External catalog references are links and require a connection if followed.
+
+For a document to print or save as PDF from the browser, choose **Export > Printable assessment**.
 
 ## Downloading reports
 
-The **Report** menu offers every artifact the engine can render, and it renders them with the same
-effective rules and disabled selections the **Analyze** button used:
+Open **Export** (under **More commands** on narrow screens). **Analysis findings** and
+**Model formats** open in the same menu. Use the back arrow, `Left`, or `Escape` to go up a level.
 
-| Choice | Artifact | Use it for |
-| --- | --- | --- |
-| Threat model report | HTML | The document a reviewer reads: threats, mitigations, and a diagram per page. |
-| Diagram only | SVG | Just the picture, every page stacked. It runs no analysis, so it is not a threat report. |
-| Findings report | HTML | The analysis results in readable form. |
-| Findings (SARIF) | SARIF 2.1.0 | Upload to code scanning, or attach to a build. |
-| Findings (JSON) | JSON | Automation over the raw analysis report. |
-
-The last three are the same artifacts [`tmforge analyze --reportFolder`](cli-reference.md#analyze)
-writes, so evidence produced in Studio and evidence produced in CI are the same document. With the
-in-browser engine they are generated locally — the model never leaves the page.
+| Under **Export**, choose... | To download... |
+| --- | --- |
+| **Interactive threat model** | A [read-only HTML viewer](#sharing-an-interactive-model-offline) for exploring the model offline. |
+| **Printable assessment** | A print-friendly HTML document with an executive summary, threats, mitigations, and a diagram per page. |
+| **Diagram only** | An SVG of the diagrams, without analysis. |
+| **Analysis findings > Findings report** | Analysis findings as readable HTML. |
+| **Analysis findings > Code scanning** | SARIF for code scanning and CI. |
+| **Analysis findings > Machine-readable** | JSON for automation. |
 
 ## Importing and exporting
 
-In browser Studio, **Open File** retains the opened file's writable handle and format: `.tm7` saves
-as `.tm7`, canonical JSON saves as canonical JSON, and Threat Dragon JSON saves as Threat Dragon JSON
-to the same file. **Export** writes a separate conversion and does not change the Save binding.
-Browsers without the File System Access API download a copy instead of silently overwriting a file.
-After workspace recovery, the original filename and format are retained, but Save asks you to select
-a destination again because the writable handle is not persisted. Read-only formats such as Mermaid
-and DOT still save as new canonical JSON files.
+**Open File** accepts native TM7, canonical JSON, and the [supported interchange formats](formats.md).
+Review preflight warnings before continuing. Errors block the import; canceling leaves the current
+workspace unchanged. If you have unsaved edits, choose **Save**, **Discard**, or **Cancel** before replacement.
 
-Studio edits a canonical **`tmforge-json`** canvas projection. When the browser opens a `.tm7`, it
-also retains the original native document separately:
-
-- **Save / Save As / Export TM7** apply supported edits to the original document, retaining its
-  embedded template, unaffected threat decisions, native connector geometry and unedited XML extensions.
-  Saving without edits returns the original bytes. Edited XML may have different formatting; its
-  unedited data is preserved. A missing template is supplied automatically; missing stencil and
-  threat definitions and newly authored property values are added without replacing customizations.
-- `.tm7` is an authoring format, not a read-only interchange format. Add, delete, move, resize,
-  reconnect and edit objects, change kinds, and create, rename, reorder or remove pages without
-  leaving tmforge. Existing native objects and their extension data move together.
-- New analysis threats can be triaged and saved using the active rule bundle. Existing manual
-  threats and decisions are retained; saving unrelated diagram edits does not regenerate the entire
-  register. A missing custom pack does not prevent a preserving diagram save, but must be loaded
-  before materializing a new threat from that pack.
-- Deleting an object also deletes its incident flows and threats scoped to any of those objects,
-  including recorded triage and justifications. Deleting a flow leaves its endpoints and their
-  unrelated threats intact. Deleting a page removes its scoped threats; model-wide and unrelated
-  decisions remain. These are intentional deletions, not loss during conversion.
-- Undo restores the deleted objects, flows and decisions together, including after a save during
-  the same editing session. Save and reopen keep the deletion; there is no Retired view or permanent
-  deleted-ID list. Use version history for recovery after closing the editing session.
-- Renaming, moving, changing properties or disabling rules does not delete recorded decisions.
-  Missing rule packs are not evidence that a threat should be removed.
-- Manual label offsets, routing, rule selection and pre-normalization canvas positions are stored
-  in a versioned Studio extension inside the `.tm7`, including on the first export. Native geometry
-  is translated by whole pages for MTMT compatibility without resizing or changing relative layout.
-  Studio restores its layout only while it matches the native document; external edits invalidate
-  stale state. Other tools may discard that extension on save. A diagram larger than MTMT's fixed
-  canvas remains editable in Studio, but MTMT may still adjust it when opened there.
-- The native source and edits survive local workspace recovery when browser storage is available.
-  A storage-quota warning means you must save before reloading. Save refuses to overwrite a bound
-  file that another editor changed on disk.
-- Invalid references, ambiguous native identities and unrecognized extension versions are refused
-  before writing rather than silently losing information. Generated categories and scope remain
-  rule-owned. If a threat has no recorded default, enter an explicit title or priority when editing it.
-- Native line boundaries are retained but are not displayed or analyzed by the canvas projection.
-  Studio analysis still uses tmforge's active rules; retaining a template does not automatically
-  execute its rules. Imports warn about hidden boundaries; deleting their page removes them too.
-
-- **Export tmforge-json**: save the diagram as `.tmforge.json`, which the CLI and API speak
-  natively. This is an explicit conversion: the native backing document is not included. The
-  conversion review identifies the omitted data. Share links likewise contain the canvas snapshot,
-  not the retained native source.
-- **Import JSON**: load a `.tmforge.json` document back onto the canvas.
-
-This is the bridge between visual authoring and the [CLI](cli-reference.md): export from Studio,
-then `tmforge analyze` / `tmforge report` / `tmforge convert` in a pipeline, or vice versa.
-
-> **Format parsing lives in the engine, not the canvas.** Studio's active HTTP or in-browser WASM
-> engine reads foreign formats through **Open File** and returns the canonical `tmforge-json`
-> representation. The browser canvas does not maintain a second set of format parsers.
+- **Save** writes to the opened file in its format when the browser has writable access. Without it, choose a destination or download a copy. After recovery, select the destination again. A recovered draft is not a saved file.
+- **Export > Model formats** creates a separate copy in a format the current engine can write. It does not change where Save writes. Review conversion warnings. A JSON or diagram export does not contain the original TM7 template and full native register.
+- **Native TM7:** Save preserves unrelated XML, the template, and unaffected threat decisions. An unchanged valid file with an existing template retains its bytes; edited XML may be reformatted. Line trust boundaries are retained but are not drawn or analyzed on the canvas. Deleting their page also deletes them.
+- **Recovery storage:** save before reloading if Studio warns that storage is full. If the bound file changed on disk, Studio refuses to overwrite it. In a download-only browser, verify the downloaded copy before discarding the workspace.
 
 ### Preflight review
 
-Before replacing the canvas, **Open File** runs preflight through the active engine. Structural
-errors appear with their source paths under **Technical details** and block ordinary import.
-Import limitations appear in a review dialog with **Continue import** and **Cancel**. Ordinary native
-TM7 files open without a conversion acknowledgement. A file containing objects the canvas cannot
-display still receives a warning; explicit conversions still warn about template and register loss.
-Closing or cancelling leaves the current model
-and undo history unchanged; a delayed import is discarded if the workspace changes while it runs.
-
-When a TM7's only errors are unattached or cross-page flow endpoints, **Review recovery import**
-offers **Import recovery copy**. Accepting omits the listed broken flows and their scoped threats,
-then opens a validated, unsaved `*.recovered.tmforge.json` copy. The original file remains untouched
-and Save uses a separate destination. Recovery does not invent connections or retain native-only
-content such as the embedded template and full generated register; review all conversion warnings.
-Other structural and parsing errors remain blocking. Analysis covers the reduced copy, not the
-complete source model.
-
-**Save** and **Export** review known conversion losses before writing a converted model. Native TM7
-saves validate the preserving edit before opening a writable stream. Native JSON saves do not
-perform the engine's structural conversion, so they retain the existing wire state. Importing a new
-file requires the API or WASM engine to be ready; offline authoring and saving the current JSON
-workspace remain available. These diagnostics are separate from **Analyze** and do not accept or
-mitigate threats. See [preflight coverage and limits](formats.md#preflight-and-import-diagnostics).
+If the **only** TM7 errors are unattached or cross-page endpoints, choose **Review recovery import**
+to see which flows and scoped threats would be omitted. **Import recovery copy** opens a separate,
+unsaved `.recovered.tmforge.json` file; it does not repair or overwrite the original. Review losses
+before relying on the copy's analysis. Malformed files, ambiguous IDs, and input limits still block
+import. See [preflight diagnostics](formats.md#preflight-and-import-diagnostics).
 
 ### Opening an authoring manifest
 
-**Open File** also accepts a declarative [authoring manifest](cli-reference.md#apply) — the
-review-friendly source `tmforge apply` builds a model from. A manifest is not a model document, so it
-has no registered format; Studio recognizes the `"schema": "tmforge-manifest"` declaration and asks
-the engine to build it, exactly as the CLI does. A manifest that will not build is refused with the
-engine's own reason (the unresolved alias, the rejected property value).
-
-The model that opens is **not** bound back to the manifest file. Saving offers a `.tmforge.json` name
-derived from the manifest's, so the reviewable source is never overwritten by the model built from
-it. To change the model, edit the manifest and re-apply, or save the model as its own file.
-
-> A manifest that declares no `schema` (the concise pre-envelope form) is still accepted by
-> `tmforge apply`, but Studio cannot recognize it: every manifest field is optional, so a recognizer
-> that accepted an absent envelope would claim any JSON file. Add the envelope to open it here.
+Use **Open File** on a manifest declaring `"schema": "tmforge-manifest"`. Studio builds the diagram;
+**Save** offers a new `.tmforge.json` file and does not overwrite the manifest. For a legacy manifest
+without the declaration, use [`tmforge apply`](cli-reference.md#apply).
 
 ### Opening Threat Dragon v2 JSON
 
-**Open File** recognizes supported OWASP Threat Dragon v2 JSON through the active engine. Imported
-threats appear as manual entries alongside tmforge-generated threats after **Analyze**, retaining
-their original category, text, treatment and scope. Model metadata and threat provenance survive
-saving and reopening canonical JSON. Diagram provenance also survives, including empty pages.
-
-**Save** writes the supported Threat Dragon subset back to the opened file when writable file access
-is available. **Export** and **OWASP Threat Dragon v2** produce a separate copy. Both retain imported
-identities, supported controls and authored threats, and refuse unsupported fields before writing.
-Analysis rule settings, generated threats, custom properties and authored connector routing are
-examples of content that blocks a save/export rather than disappearing. Saving is a bounded conversion,
-not a byte-preserving edit: keep the original when Threat Dragon-specific styling, routing or thumbnails
-matter. The import warning explains these limitations before the model is loaded.
-
-The first delivery supports rectangular boundaries and directed flows. Curved boundaries,
-bidirectional flows, fractional rectangles and unsupported treatment states are refused, with no
-partial replacement of the current workspace. Out-of-scope flags remain source information and do
-not disable tmforge rules. See the [full import/export contract](formats.md#threat-dragon-owasp-threat-dragon-v2)
-before migrating a model.
+Imported threats appear as manual entries after **Analyze**. **Save** writes the supported subset
+back to the opened file; **Export > Model formats > OWASP Threat Dragon** creates a copy. Keep the original if styling, routing, or
+thumbnails matter. Unsupported changes can block a save. See [Threat Dragon import and export](formats.md#threat-dragon-owasp-threat-dragon-v2).
 
 ### Opening Mermaid or DOT
 
-**Open File** accepts Mermaid `.mmd`/`.mermaid` flowcharts and Graphviz `.dot`/`.gv` diagrams.
-Preflight explains the starter-model mapping before **Continue** loads the diagram. Nodes and
-directed edges become components and flows; nested subgraphs become trust boundaries. Review those
-boundaries and the inferred kinds, then use **Analyze** to inspect missing control evidence.
-Controls begin at `Unknown`, even when an edge label names a protocol.
+Open a supported flowchart (`.mmd`, `.mermaid`) or directed graph (`.dot`, `.gv`). Review inferred
+object types and boundaries; an edge label such as `HTTPS` does not set a security property. Save
+as a new `.tmforge.json` file. Studio does not write Mermaid or DOT. [Supported syntax](formats.md#mermaid-and-dot-starter-model-import).
 
-Import regenerates layout and does not reproduce source styling. Unsupported syntax is named with
-a line and column and blocks the entire import; cancellation or rejection leaves the workspace
-unchanged. **Save** offers a new `.tmforge.json` file and never binds the source for overwriting.
-Mermaid and DOT are not export targets. See the [supported subset](formats.md#mermaid-and-dot-starter-model-import).
+## Comparing model revisions
+
+Choose **Review > Compare**, select a **baseline** file, and compare it with the current canvas or a
+**proposed** file. Select a change to see its objects on both diagrams. Filter by structure, boundary
+crossings, findings or decisions. Closing the review leaves both documents unchanged.
+
+**Decisions** shows before and after values for authored threat fields and model notes, matched by
+ID, not title. Revising only a justification is a decision change. Accepting a generated threat can
+also reclassify its finding; **View finding** and **View decision** link those two views of one risk.
+Both revisions use the current rules and each model's selections. **N/A** means the comparison is
+unavailable, not that nothing changed. Metadata differences are warnings. See
+[comparison coverage and limits](api-reference.md#model-comparison).
 
 ## Sharing a model as a URL
 
-Sharing is a browser Studio feature; it is not offered by the VS Code editor.
+In browser Studio, choose **Document > Share model**, then **Copy link**. **Anyone with the link can
+read the entire snapshot**, including notes, properties, and recorded decisions. The URL fragment is
+not uploaded to the static host; it is not encryption or access control. Share only with intended recipients.
 
-Choose **Share model** in the toolbar, then **Copy link**. The link contains a frozen snapshot of
-the current canonical `tmforge-json` model: every page, element, flow, property, saved geometry,
-metadata, manual threat and triage edit, plus analysis selections and expected rule-pack fingerprints.
-Copying or downloading the snapshot does not mark the workspace saved or consume an undo step.
-Custom rule-pack code, generated analysis results, file handles, and undo history are not embedded.
-Recipients must load any required custom packs separately; the expected fingerprints remain visible.
+The recipient needs access to the Studio instance in the URL; a localhost link does not publish
+your instance. Opening the link requires a local browser engine and confirmation before replacing
+the workspace. The snapshot opens as a new, unsaved JSON model. Native source, generated results,
+custom rule-pack code, and undo history are not included. Send any required rule packs separately.
 
-The fragment envelope is `#tmforge=1.<base64url-gzip>`. Version 1 uses UTF-8 JSON, native
-`CompressionStream('gzip')`, and unpadded base64url. The origin and application path are retained;
-query parameters, URL credentials and any previous fragment are excluded. Links target the Studio
-instance that created them, so a localhost or private-host link is not automatically public.
-
-**Limits:** the complete copied URL is at most **16,384 characters (16 KiB)**, and uncompressed
-model content is at most **1 MiB of UTF-8**. Decompression is also stopped at that decoded limit.
-Oversized models are never truncated: the dialog explains the limit and offers **Download model**
-for the complete snapshot. Clipboard denial leaves the link selected for manual copying. Browsers
-without native compression can still download the model; some chat clients may impose a smaller
-URL limit, in which case share the file instead.
-
-Opening a link always presents **Open shared model** before replacing anything, even in an empty
-workspace. Validation uses the existing **in-browser WASM engine only**, never the configured HTTP
-engine; without that local engine, opening is refused rather than uploading the payload. Structural
-errors, invalid encoding, unsupported link versions and incomplete compressed data block import.
-Warnings remain visible before the explicit **Open model** decision.
-
-**Cancel** keeps the existing model, unsaved edits, undo history and file binding. **Open model**
-loads the snapshot without tidying or rearranging it, detaches any previous writable file handle,
-and marks the result unsaved with a new `shared-model.tmforge.json` name. The active tab starts on
-the first page. A workspace change or a newer link invalidates a pending opening operation.
-
-**Privacy:** creating and opening links make no network request carrying model content. URL
-fragments are not sent in HTTP requests, and Studio removes the captured fragment from the current
-history entry without navigation. This is not encryption or access control: anyone holding the
-link can decode the entire model. It may remain in browser history/sync, clipboard managers, chat
-logs, extensions, screenshots, or systems into which it is pasted. Share it only with appropriate
-recipients. After opening, explicit **Analyze**, **Save**, **Export**, or **Report** actions retain
-the selected engine's normal behavior; a hosted HTTP engine may receive model content for those
-operations. The static demo's WASM operations remain local.
+If the link exceeds 16 KiB, the uncompressed model exceeds 1 MiB, or compression is unavailable,
+use **Download model** instead. VS Code does not offer URL sharing.
 
 ## Merging edits from two branches
 
-When two people edit the same model on different branches, click **Merge** in the toolbar to
-reconcile them visually, the canvas equivalent of the [`tmforge merge`](cli-reference.md#merge) git
-driver. The modal takes:
-
-- **Ours**: your version.
-- **Theirs**: the incoming version.
-- **Base** *(optional)*: the common ancestor both edits started from, when you have it.
-
-**With a base**, Studio runs the same identity-keyed three-way merge as the CLI: non-overlapping
-changes (a rename on one side, a new data store on the other) combine automatically, and only genuine
-**conflicts** (where both sides changed the same property) are listed. **Without a base** (often the
-original isn't at hand), it falls back to a two-way merge: elements unique to either side are unioned,
-and every element both versions changed differently is listed as a conflict for you to resolve; the
-modal shows a notice to that effect.
-
-Pick **Ours** or **Theirs** for each conflict (the default keeps yours), then **Load into editor** to
-drop the resolved model onto the canvas, or **Download .tm7** to save it (the downloaded `.tm7` embeds
-the knowledge base, so it opens in the Microsoft Threat Modeling Tool). Structural conflicts (an
-element deleted on one side and edited on the other, or a data flow left dangling) keep your version
-and are flagged for you to fix after loading.
-
-> The merge matches elements by their stable id, so it is most reliable on real `.tm7` files (and on
-> `.tmforge.json` exported by this build, which preserves ids).
+1. Choose **Review > Merge**. Select **Ours** and **Theirs**. Supply **Base** (the common ancestor) for a three-way merge. Without it, differences between shared objects require a two-way resolution.
+2. Choose **Ours** or **Theirs** for each conflicting property. Check structural conflicts such as deleted objects or dangling flows; these keep your version for manual review.
+3. Choose **Load into editor** to open an unsaved `merged.tmforge.json` draft, or **Download .tm7** to write a separate native file. Matching uses stable IDs, not names. For Git integration, see [`tmforge merge`](cli-reference.md#merge).
 
 ## Local development
 
-To work on Studio with hot reload, use Node.js 22.12+ and the pinned .NET SDK, then run the Vite
-dev server against a locally running API:
-
-```bash
-# Terminal 1: the engine API (Studio calls it on :5205)
-dotnet run --project src/ThreatModelForge.Api -- --urls http://localhost:5205
-
-# Terminal 2: the Studio dev server with hot reload
-cd src/ThreatModelForge.Studio
-npm ci
-npm run dev        # http://localhost:5199
-```
-
-The API allows CORS from `http://localhost:5199` in every environment. This is a development-origin
-allowlist, not authentication or a deployment access boundary.
-
-For local engine work without HTTP, install the WASM workloads and run `npm run stage:wasm` in the
-Studio directory before `VITE_DEMO=true npm run dev`. See the [static deployment instructions](deployment.md#studio-static-demo-in-browser-engine-no-backend).
+For hot reload, see [running Studio from source](../src/ThreatModelForge.Studio/README.md#run).
 
 ### Regenerating the API client
 
-Studio's typed client is generated from the engine's OpenAPI document, the single source of truth.
-After the `/v1` contract changes, refresh it:
-
-```bash
-npm run gen:api    # openapi-typescript ../ThreatModelForge.Api/openapi/v1.json -> src/dfd/engine/schema.d.ts
-```
-
-### Stack
-
-Vite 8 + React 19 + TypeScript + `@xyflow/react` v12 (React Flow, MIT). No UI kit; plain CSS.
-
-## See also
-
-- [Engine API reference](api-reference.md): the `/v1` surface Studio depends on.
-- [Formats & interoperability](formats.md): `tmforge-json` and the other formats.
-- [CLI reference](cli-reference.md): drive the same engine headlessly.
+See the [Studio contributor instructions](../src/ThreatModelForge.Studio/README.md#regenerate-the-api-client).

@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
-import { applyChoices } from './MergeResolveModal';
-import type { MergeConflict } from './engineClient';
+import { describe, it, expect, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { applyChoices, MergeResolveModal } from './MergeResolveModal';
+import { offlineEngine, type IEngineClient, type MergeConflict } from './engineClient';
 import type { TmForgeModel } from './types';
 
 /**
@@ -57,7 +58,51 @@ function key(c: MergeConflict): string {
   return `${c.elementId}\u0000${c.property}`;
 }
 
+it('invalidates completed and pending merges when a file changes', async () => {
+  const result = { merged: model(), conflicts: [] };
+  let finish!: (value: typeof result) => void;
+  const merge = vi.fn().mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const engine = Object.assign(Object.create(offlineEngine) as IEngineClient, { merge });
+  render(<MergeResolveModal engine={engine} onClose={() => {}} onResolved={() => {}} />);
+  const pickFile = (label: RegExp, name: string) => fireEvent.change(screen.getByLabelText(label), {
+    target: { files: [new File([JSON.stringify(model())], name)] },
+  });
+  const mergeButton = () => screen.getByRole('button', { name: 'Merge' });
+  pickFile(/^Ours/, 'one.json');
+  pickFile(/^Theirs/, 'two.json');
+  fireEvent.click(mergeButton());
+  await screen.findByRole('button', { name: 'Load into editor' });
+  pickFile(/^Theirs/, 'three.json');
+  expect(screen.queryByRole('button', { name: 'Download .tm7' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Load into editor' })).toBeNull();
+  fireEvent.click(mergeButton());
+  await waitFor(() => expect(merge).toHaveBeenCalledTimes(2));
+  pickFile(/^Base/, 'base.json');
+  await act(async () => finish(result));
+  expect(screen.queryByRole('button', { name: 'Load into editor' })).toBeNull();
+  expect(mergeButton()).not.toBeDisabled();
+});
+
 describe('MergeResolveModal — applying resolution choices', () => {
+  it('persists each choice on its owning page and keeps the first-page mirror in sync', () => {
+    const merged = model();
+    merged.diagrams = [
+      { id: 'one', name: 'Page 1', elements: structuredClone(merged.elements), flows: structuredClone(merged.flows) },
+      { id: 'two', name: 'Page 2', elements: [{ ...merged.elements[0], id: 'other' }], flows: [] },
+    ];
+    const first = conflict({ elementId: 'write', property: 'name', theirs: 'Record audit' });
+    const second = conflict({ elementId: 'other', diagramName: 'Page 2', property: 'name', theirs: 'Second store' });
+    const kept = conflict({});
+    const reopened = JSON.parse(JSON.stringify(applyChoices(merged, [first, second, kept], {
+      [key(first)]: 'theirs', [key(second)]: 'theirs', [key(kept)]: 'ours',
+    }))) as TmForgeModel;
+    expect(reopened.diagrams?.[1].elements[0].name).toBe('Second store');
+    expect(reopened.diagrams?.[0].flows[0].name).toBe('Record audit');
+    expect(reopened.diagrams?.[0].elements[0].properties?.Encrypted).toBe('Yes');
+    expect(reopened.elements).toEqual(reopened.diagrams?.[0].elements);
+    expect(reopened.flows).toEqual(reopened.diagrams?.[0].flows);
+  });
+
   it('changes nothing when every conflict is left on ours', () => {
     const merged = model();
     const c = conflict({});

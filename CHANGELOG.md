@@ -1,5 +1,92 @@
 # Changelog
 
+## [0.16.0](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.3...v0.16.0) (2026-12-20)
+
+
+### Features
+
+* Studio Experience Enhancements + Plugin Optimizations ([#184](https://github.com/Hacks4Snacks/tmforge/issues/184)) ([585c707](https://github.com/Hacks4Snacks/tmforge/commit/585c7075051238e5968f4379f42d0bffb8029b58))
+
+
+### Bug Fixes
+
+* Improve Strider modeling workflow ([#185](https://github.com/Hacks4Snacks/tmforge/issues/185)) ([4088b67](https://github.com/Hacks4Snacks/tmforge/commit/4088b6738aa5770a28f078f3128fd4132acb1998))
+* TMForge Studio Usability Improvements ([#181](https://github.com/Hacks4Snacks/tmforge/issues/181)) ([b0e616e](https://github.com/Hacks4Snacks/tmforge/commit/b0e616e7a6d74a98817acf76a7f7330d3dd62ad4))
+
+## [0.15.3](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.2...v0.15.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* add favicon ([#177](https://github.com/Hacks4Snacks/tmforge/issues/177)) ([5caea11](https://github.com/Hacks4Snacks/tmforge/commit/5caea11f1df8263d442ff04e1f493dc8b305ff5c))
+* Provide guidance for reducing flow overlap ([#179](https://github.com/Hacks4Snacks/tmforge/issues/179)) ([a0dd461](https://github.com/Hacks4Snacks/tmforge/commit/a0dd461e3608578d2c3fca66195a7c7dee1ba92e))
+
+## [0.15.2](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.1...v0.15.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* Adjust geometry for line flexibility ([#175](https://github.com/Hacks4Snacks/tmforge/issues/175)) ([600e048](https://github.com/Hacks4Snacks/tmforge/commit/600e0480b8b7439eb34efa09e730932bfe4899b5))
+* make cross-sheet threat model reviews self-contained ([#172](https://github.com/Hacks4Snacks/tmforge/issues/172)) ([7f5a552](https://github.com/Hacks4Snacks/tmforge/commit/7f5a552b01b7ddfb90011046a92b907a07558cb8))
+* Reduce UI clutter ([#174](https://github.com/Hacks4Snacks/tmforge/issues/174)) ([9576ef3](https://github.com/Hacks4Snacks/tmforge/commit/9576ef30389c922163d65a4551353d26d7b3353b))
+* retain tidy defined label locations when saving a model ([#176](https://github.com/Hacks4Snacks/tmforge/issues/176)) ([f3036f0](https://github.com/Hacks4Snacks/tmforge/commit/f3036f02b948b7f5e42353bea98ddacbe0e327ad))
+
+## [0.15.1](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.0...v0.15.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* Support reviewContext to provide reviewers additional insight ([#168](https://github.com/Hacks4Snacks/tmforge/issues/168)) ([b926f69](https://github.com/Hacks4Snacks/tmforge/commit/b926f6995c46420ad21faa3446745ded7dc098b5))
+
+## [0.15.0](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.5...v0.15.0) (2026-12-05)
+
+
+### Features
+
+* Make threat-model flows easier to follow from trigger to outcome and distinguish requests from replies ([#167](https://github.com/Hacks4Snacks/tmforge/issues/167)) ([ed8b421](https://github.com/Hacks4Snacks/tmforge/commit/ed8b421d5a7ed922ed67d14fc06433a15a8d81b0))
+
+
+### Bug Fixes
+
+* add docs pages to live demo ([#165](https://github.com/Hacks4Snacks/tmforge/issues/165)) ([b78cebf](https://github.com/Hacks4Snacks/tmforge/commit/b78cebf14c4836f32e6f58a608f9157be61175f6))
+
+## [0.14.5](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.4...v0.14.5) (2026-12-03)
+
+
+### Bug Fixes
+
+* Address tech debt and documentation updates ([#163](https://github.com/Hacks4Snacks/tmforge/issues/163)) ([3cccbf4](https://github.com/Hacks4Snacks/tmforge/commit/3cccbf4bc4c0cf437d323e23d826bb1e5f9e6255))
+
+## [0.14.4](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.3...v0.14.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* address fixture cleanup failures ([#158](https://github.com/Hacks4Snacks/tmforge/issues/158)) ([8d1c500](https://github.com/Hacks4Snacks/tmforge/commit/8d1c500504325a92888836c2e6d2e693876d119f))
+* MTMT regenerated flow dictionary ([#162](https://github.com/Hacks4Snacks/tmforge/issues/162)) ([b745fec](https://github.com/Hacks4Snacks/tmforge/commit/b745fece9f5abe6f9d7be1c2505024833d2626f0))
+
+## [0.14.3](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.2...v0.14.3) (2026-11-19)
+
+
+### Bug Fixes
+
+* flow-aware boundary grids, preserved nesting, title/padding clearance ([#152](https://github.com/Hacks4Snacks/tmforge/issues/152)) ([eedb67e](https://github.com/Hacks4Snacks/tmforge/commit/eedb67edf9799557883fc66c29bc56a9d53da748))
+* windows permission adjustments ([#157](https://github.com/Hacks4Snacks/tmforge/issues/157)) ([7c587d3](https://github.com/Hacks4Snacks/tmforge/commit/7c587d3526c8110cfcbacffc73af5a8d2a536389))
+
+## [0.14.2](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.1...v0.14.2) (2026-11-06)
+
+
+### Bug Fixes
+
+* Adjust threat model update logic and boundary handling ([#150](https://github.com/Hacks4Snacks/tmforge/issues/150)) ([6290e93](https://github.com/Hacks4Snacks/tmforge/commit/6290e93e2443ec5eca4c81d6ea816cd3c2dc833f))
+
+## [0.14.1](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.0...v0.14.1) (2026-11-05)
+
+
+### Bug Fixes
+
+* update package dependencies + validation and skill updates ([#148](https://github.com/Hacks4Snacks/tmforge/issues/148)) ([def2726](https://github.com/Hacks4Snacks/tmforge/commit/def27261f57c9c06535fcbb48b2c87ae8f77098a))
+
 ## [0.14.0](https://github.com/Hacks4Snacks/tmforge/compare/v0.13.1...v0.14.0) (2026-10-21)
 
 

@@ -27,7 +27,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void BasicPropertiesTest()
         {
-            StringBuilder errors = new ();
+            StringBuilder errors = new();
             foreach (Rule r in GetInstancesOfEachRule())
             {
                 if (string.IsNullOrWhiteSpace(r.HelpText))
@@ -59,7 +59,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void ThreatMetadataIsConsistentTest()
         {
-            StringBuilder errors = new ();
+            StringBuilder errors = new();
             foreach (Rule rule in GetInstancesOfEachRule())
             {
                 bool hasStride = rule.Stride.HasValue;
@@ -84,7 +84,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void UniqueHelpUriPerRuleTest()
         {
-            Dictionary<Uri, IList<Type>> map = new ();
+            Dictionary<Uri, IList<Type>> map = new();
             foreach (Rule r in GetInstancesOfEachRule())
             {
                 if (r.HelpUri == null)
@@ -101,7 +101,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
                 entry.Add(r.GetType());
             }
 
-            StringBuilder errors = new ();
+            StringBuilder errors = new();
             foreach (Uri key in map.Keys)
             {
                 IList<Type> entry = map[key];
@@ -134,8 +134,8 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void UniqueIDPerRuleTest()
         {
-            StringBuilder errors = new ();
-            Dictionary<string, Type> map = new ();
+            StringBuilder errors = new();
+            Dictionary<string, Type> map = new();
             foreach (Rule rule in GetInstancesOfEachRule())
             {
                 if (!map.TryGetValue(rule.ID, out Type? ruleType))
@@ -158,7 +158,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void PropertyBindingsMatchSchemaTest()
         {
-            StringBuilder errors = new ();
+            StringBuilder errors = new();
             foreach (Rule rule in GetInstancesOfEachRule())
             {
                 foreach (PropertyBinding binding in rule.PropertyBindings)

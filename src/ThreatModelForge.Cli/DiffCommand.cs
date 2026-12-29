@@ -2,11 +2,15 @@ namespace ThreatModelForge.Cli
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Text;
+    using System.Text.Json;
     using ThreatModelForge.Analysis;
     using ThreatModelForge.Editing;
+    using ThreatModelForge.Engine;
+    using ThreatModelForge.Formats;
     using ThreatModelForge.Model;
 
     /// <summary>
@@ -30,11 +34,17 @@ namespace ThreatModelForge.Cli
         /// <returns>Zero on success; a non-zero value on error.</returns>
         public static int Run(string[] args)
         {
-            CliArgs parsed = CliArgs.Parse(args, Array.Empty<string>(), new[] { "textconv" });
+            CliArgs parsed = CliArgs.Parse(args, Array.Empty<string>(), new[] { "textconv", "review" });
             if (parsed.Help)
             {
                 PrintUsage();
                 return 0;
+            }
+
+            if (parsed.HasFlag("review") && (parsed.HasFlag("textconv") || parsed.UnknownFlags.Count > 0 || parsed.Positionals.Count != 2))
+            {
+                PrintUsage();
+                return 1;
             }
 
             if (parsed.HasFlag("textconv"))
@@ -64,6 +74,27 @@ namespace ThreatModelForge.Cli
                 return 1;
             }
 
+            if (parsed.HasFlag("review"))
+            {
+                ModelCompareRequestDto request = new ModelCompareRequestDto
+                {
+                    Baseline = ReadSnapshot(basePath),
+                    Proposed = ReadSnapshot(revisedPath),
+                    IncludeDecisions = true,
+                };
+                ModelCompareResultDto review = EngineService.Compare(request, null);
+                if (parsed.Json)
+                {
+                    CliJson.WriteEnvelope("diff", review);
+                }
+                else
+                {
+                    WriteReview(review);
+                }
+
+                return review.Success ? 0 : 1;
+            }
+
             (ThreatModel baseModel, _) = CliModelLoader.Load(basePath);
             (ThreatModel revisedModel, _) = CliModelLoader.Load(revisedPath);
 
@@ -78,6 +109,103 @@ namespace ThreatModelForge.Cli
 
             WriteText(difference, crossings);
             return 0;
+        }
+
+        private static TmForgeModelDto ReadSnapshot(string path)
+        {
+            byte[] content = ImportWorkflowsCommand.ReadBounded(path);
+            PreflightResultDto check = DocumentPreflight.Inspect(content, null, null);
+            if (!check.Success || (check.Format != Tm7Format.FormatId && check.Format != TmForgeJsonFormat.FormatId))
+            {
+                throw new InvalidDataException("Review requires a valid TM7 or canonical JSON snapshot: " + path + " "
+                    + string.Join(" ", check.Diagnostics.Select(item => item.Message)));
+            }
+
+            if (check.Format == Tm7Format.FormatId)
+            {
+                return EngineService.ReadModel(content, check.Format);
+            }
+
+            using MemoryStream stream = new MemoryStream(content, writable: false);
+            return JsonSerializer.Deserialize<TmForgeModelDto>(JsonDocumentPreflight.ReadText(stream), JsonSerializerOptions.Web)
+                ?? throw new InvalidDataException("Missing review input: " + path);
+        }
+
+        private static void WriteReview(ModelCompareResultDto review)
+        {
+            Console.WriteLine("## Threat model review");
+            Console.WriteLine();
+            Console.WriteLine(review.FindingsAvailable ? review.UnchangedFindings + " unchanged finding(s)." : "**Findings unavailable.**");
+            if (review.DecisionsAvailable != true)
+            {
+                Console.WriteLine("**Decisions unavailable.**");
+            }
+
+            foreach (string notice in review.Warnings.Concat(review.Diagnostics.Select(item => item.Message)))
+            {
+                Console.WriteLine("- " + Markdown(notice));
+            }
+
+            foreach (IGrouping<string, ModelReviewChangeDto> section in review.Changes.GroupBy(change => change.Section))
+            {
+                Console.WriteLine();
+                Console.WriteLine("### " + char.ToUpperInvariant(section.Key[0]) + section.Key.Substring(1) + " (" + section.Count() + ")");
+                foreach (ModelReviewChangeDto change in section)
+                {
+                    Console.WriteLine();
+                    Console.WriteLine("**" + change.Kind + "** " + Markdown(change.Title));
+                    Console.WriteLine();
+                    Console.WriteLine("- Change: " + Markdown(change.Id));
+                    if (change.ThreatId != null)
+                    {
+                        Console.WriteLine("- Threat: " + Markdown(change.ThreatId));
+                    }
+
+                    if (change.BaselineElementIds.Count > 0 || change.ProposedElementIds.Count > 0)
+                    {
+                        Console.WriteLine("- Baseline: " + Markdown(change.BaselinePageName) + " " + Markdown(string.Join(", ", change.BaselineElementIds)));
+                        Console.WriteLine("- Proposed: " + Markdown(change.ProposedPageName) + " " + Markdown(string.Join(", ", change.ProposedElementIds)));
+                    }
+
+                    if (change.Properties.Count > 0)
+                    {
+                        Console.WriteLine();
+                        Console.WriteLine("| Field | Baseline | Proposed |");
+                        Console.WriteLine("| --- | --- | --- |");
+                        foreach (PropertyChange property in change.Properties)
+                        {
+                            Console.WriteLine("| " + Markdown(property.Key) + " | " + Markdown(property.From) + " | " + Markdown(property.To) + " |");
+                        }
+                    }
+                }
+            }
+        }
+
+        private static string Markdown(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return value == null ? "(absent)" : "(empty)";
+            }
+
+            StringBuilder output = new StringBuilder();
+            foreach (char character in value.ReplaceLineEndings("\n"))
+            {
+                if (character == '\n')
+                {
+                    output.Append("<br />");
+                }
+                else if (char.IsControl(character) || "&<>\"'\\`*_{}[]()#+!|~:@".IndexOf(character) >= 0)
+                {
+                    output.Append("&#").Append(((int)character).ToString(CultureInfo.InvariantCulture)).Append(';');
+                }
+                else
+                {
+                    output.Append(character);
+                }
+            }
+
+            return output.ToString();
         }
 
         private static int RunTextConv(CliArgs parsed)
@@ -286,7 +414,9 @@ namespace ThreatModelForge.Cli
             Console.Error.WriteLine("Show a structural diff between two threat models, matched by element id.");
             Console.Error.WriteLine("Usage:");
             Console.Error.WriteLine("  tmforge diff <base> <revised> [--json]");
+            Console.Error.WriteLine("  tmforge diff --review <base> <revised> [--json]");
             Console.Error.WriteLine("  tmforge diff --textconv <model>");
+            Console.Error.WriteLine("--review compares TM7 or canonical JSON, including decisions and findings, as Markdown or JSON.");
             Console.Error.WriteLine();
             Console.Error.WriteLine("Elements are compared by their stable id, so re-layout or re-serialization produces");
             Console.Error.WriteLine("no diff. Reports added, removed, and modified elements with per-property changes.");

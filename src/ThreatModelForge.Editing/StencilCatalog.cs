@@ -20,7 +20,7 @@ namespace ThreatModelForge.Editing
         /// Pack load order, which also fixes the palette ordering. Packs not listed here are
         /// appended afterwards, ordered by id.
         /// </summary>
-        private static readonly string[] PackOrder = { "generic", "azure", "kubernetes", "identity", "web" };
+        private static readonly string[] PackOrder = { "generic", "azure", "kubernetes", "identity", "web", "network", "aws", "supply-chain", "gcp" };
 
         /// <summary>Shared, case-insensitive options for reading the pack files.</summary>
         private static readonly JsonSerializerOptions SerializerOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
@@ -42,7 +42,7 @@ namespace ThreatModelForge.Editing
                 Pack = pack.Id,
                 Blurb = entry.Blurb,
                 Tags = entry.Tags ?? new List<string>(),
-                Defaults = MergeDefaults(entry.Base, entry.Defaults),
+                Defaults = MergeDefaults(entry.Base, pack.UseSchemaDefaults || entry.UseSchemaDefaults, entry.Defaults),
             }))
             .ToArray();
 
@@ -117,12 +117,20 @@ namespace ThreatModelForge.Editing
 
         /// <summary>Merges a primitive's default properties with the stencil's own (the stencil wins).</summary>
         /// <param name="baseId">The DFD primitive the stencil maps to.</param>
+        /// <param name="useSchemaDefaults">Use typed schema defaults instead of the legacy TMT presets.</param>
         /// <param name="overrides">The stencil's own preset properties, if any.</param>
         /// <returns>The merged default property set.</returns>
-        private static IReadOnlyDictionary<string, string> MergeDefaults(string baseId, IReadOnlyDictionary<string, string>? overrides)
+        private static IReadOnlyDictionary<string, string> MergeDefaults(string baseId, bool useSchemaDefaults, IReadOnlyDictionary<string, string>? overrides)
         {
             Dictionary<string, string> merged = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (BaseDefaults.TryGetValue(baseId, out Dictionary<string, string>? preset))
+            if (useSchemaDefaults)
+            {
+                foreach (PropertyDescriptor property in PropertySchemaCatalog.For(baseId).Where(property => property.Default.Length > 0))
+                {
+                    merged[property.Name] = property.Default;
+                }
+            }
+            else if (BaseDefaults.TryGetValue(baseId, out Dictionary<string, string>? preset))
             {
                 foreach (KeyValuePair<string, string> pair in preset)
                 {
@@ -150,6 +158,9 @@ namespace ThreatModelForge.Editing
             /// <summary>Gets or sets the human-readable pack name.</summary>
             public string Name { get; set; } = string.Empty;
 
+            /// <summary>Gets or sets a value indicating whether stencils start from the typed property schema.</summary>
+            public bool UseSchemaDefaults { get; set; }
+
             /// <summary>Gets or sets the stencils this pack contributes.</summary>
             public List<StencilEntry> Stencils { get; set; } = new List<StencilEntry>();
         }
@@ -174,6 +185,9 @@ namespace ThreatModelForge.Editing
 
             /// <summary>Gets or sets the optional search tags.</summary>
             public List<string>? Tags { get; set; }
+
+            /// <summary>Gets or sets a value indicating whether this stencil uses typed defaults in a legacy pack.</summary>
+            public bool UseSchemaDefaults { get; set; }
 
             /// <summary>Gets or sets the optional preset properties applied on placement.</summary>
             public Dictionary<string, string>? Defaults { get; set; }

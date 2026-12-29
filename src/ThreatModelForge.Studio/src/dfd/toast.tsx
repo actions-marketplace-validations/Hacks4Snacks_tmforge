@@ -26,11 +26,12 @@ function dismiss(id: number): void {
 }
 
 /** Show a transient, non-blocking notification. Replaces window.alert for recoverable errors. */
-export function toast(message: string, kind: ToastKind = 'info'): void {
+export function toast(message: string, kind: ToastKind = 'info'): () => void {
   const id = ++counter;
   items = [...items, { id, message, kind }];
   emit();
-  window.setTimeout(() => dismiss(id), DISMISS_MS);
+  const timeout = window.setTimeout(() => dismiss(id), DISMISS_MS);
+  return () => { window.clearTimeout(timeout); dismiss(id); };
 }
 
 /** Renders the active toasts. Mount once near the app root. */

@@ -1,0 +1,43 @@
+site_name: Threat Model Forge documentation
+site_description: User guides for drawing, analyzing, and sharing threat models with Threat Model Forge.
+site_url: https://hacks4snacks.github.io/tmforge/docs/
+repo_url: https://github.com/Hacks4Snacks/tmforge
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: artifacts/pages/docs
+strict: true
+
+nav:
+  - Home: README.md
+  - Get started:
+    - Quick start: quickstart.md
+    - Overview: overview.md
+    - Installation: installation.md
+  - Guides:
+    - Studio: studio-guide.md
+    - Analysis and CI: analysis-rules.md
+    - Deployment: deployment.md
+  - Reference:
+    - CLI: cli-reference.md
+    - Formats: formats.md
+    - Engine API: api-reference.md
+
+theme:
+  name: mkdocs
+  custom_dir: build/docs-theme
+  nav_style: light
+  highlightjs: false
+
+extra_css:
+  - assets/studio-theme.css
+  - css/forge-docs.css
+
+plugins:
+  - search
+hooks:
+  - build/docs_pages.py
+validation:
+  links:
+    anchors: warn
+    not_found: warn
+    unrecognized_links: warn

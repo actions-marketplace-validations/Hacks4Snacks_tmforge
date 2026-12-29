@@ -1,6 +1,7 @@
 namespace ThreatModelForge.Engine
 {
     using System.Collections.Generic;
+    using System.ComponentModel.DataAnnotations;
     using System.Text.Json.Serialization;
 
     /// <summary>
@@ -20,10 +21,32 @@ namespace ThreatModelForge.Engine
         /// <summary>Gets the flow label.</summary>
         public string? Name { get; init; }
 
-        /// <summary>Gets the author-positioned canvas label offset.</summary>
+        /// <summary>Gets the saved canvas label offset.</summary>
         [JsonPropertyName("labelOffset")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public TmForgePointDto? LabelOffset { get; init; }
+
+        /// <summary>Gets a value indicating whether Tidy may recalculate the saved label offset.</summary>
+        [JsonPropertyName("autoLabelOffset")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AutoLabelOffset { get; init; }
+
+        /// <summary>Gets the manual curve-midpoint displacement relative to the endpoints' midpoint. Zero is explicitly straight.</summary>
+        [JsonPropertyName("bendOffset")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public TmForgePointDto? BendOffset { get; init; }
+
+        /// <summary>Gets the ordered interior corners of a manually routed connector in page coordinates.</summary>
+        [MaxLength(64)]
+        [JsonPropertyName("waypoints")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<TmForgePointDto>? Waypoints { get; init; }
+
+        /// <summary>Gets the manual label leader attachment as a fraction of the routed path from source to target.</summary>
+        [Range(0.0, 1.0)]
+        [JsonPropertyName("labelAnchor")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? LabelAnchor { get; init; }
 
         /// <summary>Gets the canvas source port.</summary>
         [JsonPropertyName("sourceHandle")]

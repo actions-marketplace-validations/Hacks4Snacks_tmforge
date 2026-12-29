@@ -1,9 +1,16 @@
 import type { DfdEdge, DfdNode } from './types';
+import { declaredBoundary, resolveBoundary } from './autosize';
 
 /** A copied selection of canvas elements, held in the editor's in-memory clipboard. */
 export interface Clipboard {
   nodes: DfdNode[];
   edges: DfdEdge[];
+}
+
+export function selectedSubgraph(nodes: DfdNode[], edges: DfdEdge[]): Clipboard {
+  const selected = nodes.filter(node => node.selected);
+  const ids = new Set(selected.map(node => node.id));
+  return { nodes: selected, edges: edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)) };
 }
 
 /**
@@ -26,10 +33,13 @@ export function cloneGraph(
   offset: { x: number; y: number },
   newId: () => string = () => crypto.randomUUID(),
 ): Clipboard {
-  const idMap = new Map<string, string>();
+  const idMap = new Map(nodes.map(node => [node.id, newId()]));
+  const boundaries = nodes.filter(node => node.type === 'boundary');
   const clonedNodes: DfdNode[] = nodes.map((node) => {
-    const id = newId();
-    idMap.set(node.id, id);
+    const id = idMap.get(node.id)!;
+    const properties = node.data.properties ? { ...node.data.properties } : undefined;
+    const parent = resolveBoundary(boundaries, declaredBoundary(node));
+    if (properties && parent) properties.Boundary = idMap.get(parent.id)!;
     return {
       ...node,
       id,
@@ -38,7 +48,7 @@ export function cloneGraph(
       className: undefined,
       data: {
         ...node.data,
-        properties: node.data.properties ? { ...node.data.properties } : undefined,
+        properties,
       },
     };
   });
@@ -58,7 +68,8 @@ export function cloneGraph(
       selected: true,
       className: undefined,
       data: edge.data
-        ? { ...edge.data, properties: edge.data.properties ? { ...edge.data.properties } : undefined }
+        ? { ...edge.data, properties: edge.data.properties ? { ...edge.data.properties } : undefined,
+          waypoints: edge.data.waypoints?.map(point => ({ x: point.x + offset.x, y: point.y + offset.y })) }
         : edge.data,
     });
   }

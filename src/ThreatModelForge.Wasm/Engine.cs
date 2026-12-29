@@ -46,8 +46,17 @@ namespace ThreatModelForge.Wasm
 
             RuleSourceDto[] sources = JsonSerializer.Deserialize<RuleSourceDto[]>(sourcesJson, JsonOptions)
                 ?? Array.Empty<RuleSourceDto>();
-            ruleOptions = new EngineRuleOptions { Sources = sources };
-            return Serialize(EngineService.DescribeRules(ruleOptions));
+            var candidate = new EngineRuleOptions { Sources = sources };
+            RuleBundleDto bundle = EngineService.DescribeRules(candidate);
+            if (bundle.Diagnostics.Count > 0 || (sources.Length > 0 && bundle.RulePacks.Count == 0))
+            {
+                throw new InvalidOperationException(bundle.Diagnostics.Count > 0
+                    ? string.Join(Environment.NewLine, bundle.Diagnostics)
+                    : "No rule pack loaded. The previous selection was retained.");
+            }
+
+            ruleOptions = candidate;
+            return Serialize(bundle);
         }
 
         /// <summary>Describes the custom rule packs this engine instance currently runs.</summary>

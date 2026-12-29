@@ -46,6 +46,29 @@ describe('VS Code host message validation', () => {
 });
 
 describe('VS Code document bridge', () => {
+  it('routes streamed replies by request, cancels only their owner and discards late text', async () => {
+    const post = vi.fn();
+    const bridge = new StudioBridge(post);
+    bridge.receive({ type: 'document', version: 7, model });
+    const stop = new AbortController();
+    const text = vi.fn();
+    const reply = bridge.askCopilot('Explain the flow', text, stop.signal);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const { id } = post.mock.calls[0][0];
+    expect(post).toHaveBeenCalledWith({ type: 'request', id, method: 'copilot', params: { prompt: 'Explain the flow', version: 7 } });
+    const engine = bridge.request<string>('engine');
+    bridge.receive({ type: 'copilotText', id: id + 1, text: 'unrelated' });
+    bridge.receive({ type: 'copilotText', id, text: 'First' });
+    stop.abort();
+    await expect(reply).rejects.toMatchObject({ name: 'AbortError' });
+    expect(post).toHaveBeenLastCalledWith({ type: 'cancelCopilot', id });
+    bridge.receive({ type: 'copilotText', id, text: 'late' });
+    bridge.receive({ type: 'response', id: id + 1, result: 'ok' });
+    await expect(engine).resolves.toBe('ok');
+    expect(text).toHaveBeenCalledExactlyOnceWith('First');
+    bridge.dispose();
+  });
+
   it('serializes edits using acknowledged versions and saves after pending edits', async () => {
     const messages: Record<string, unknown>[] = [];
     const bridge = new StudioBridge(message => messages.push(message as Record<string, unknown>));

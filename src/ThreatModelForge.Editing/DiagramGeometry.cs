@@ -37,8 +37,15 @@ namespace ThreatModelForge.Editing
                 connector.SourceY = sourceY;
                 connector.TargetX = targetX;
                 connector.TargetY = targetY;
-                connector.HandleX = (sourceX + targetX) / 2;
-                connector.HandleY = (sourceY + targetY) / 2;
+                if (connector.BendOffset is { } bend)
+                {
+                    connector.BendOffset = bend;
+                }
+                else
+                {
+                    connector.HandleX = (sourceX + targetX) / 2;
+                    connector.HandleY = (sourceY + targetY) / 2;
+                }
             }
         }
 

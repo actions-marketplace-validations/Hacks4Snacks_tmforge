@@ -1,0 +1,92 @@
+:root {
+  --forge: #ff7546;
+  --forge-hot: #ff946a;
+  --graphite: #1b2022;
+  --graphite-raised: #303739;
+  --graphite-line: #485053;
+  --graphite-ink: #f7f9f9;
+  --graphite-muted: #bdc8c8;
+  --online: #7de2bd;
+  --flag: #c27708;
+  --mono: 'SFMono-Regular', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --accent: #c64217;
+  --accent-strong: #a4310c;
+  --action-bg: #bd3911;
+  --action-hover: #9d2c0c;
+  --action-ink: #ffffff;
+  --saved-bg: #e4f5ea;
+  --saved-ink: #165831;
+  --unsaved-bg: #fff0cf;
+  --unsaved-ink: #7b4306;
+  --review-link: #006a62;
+  --error-ink: #a11d40;
+  --process: #00756a;
+  --datastore: #315eba;
+  --external: #804a89;
+  --boundary: #556568;
+  --zone-blue: #1766ac;
+  --zone-teal: #08736a;
+  --zone-violet: #7952ac;
+  --zone-ochre: #945409;
+  --zone-rose: #ae3c69;
+  --zone-cyan: #086c8a;
+  --zone-green: #457022;
+  --zone-indigo: #495abb;
+  --border: #dce3e3;
+  --control-border: #becaca;
+  --ink: #172426;
+  --muted: #526264;
+  --bg: #f3f6f6;
+  --surface: #ffffff;
+  --surface-2: #f8fafa;
+  --surface-3: #eaf0ef;
+  --dots: #b8c9c8;
+  --shadow: rgb(24 48 48 / 12%);
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --graphite: #101416;
+  --graphite-raised: #232b2c;
+  --graphite-line: #384344;
+  --flag: #ffc056;
+  --accent: #ff8558;
+  --accent-strong: #ffa17c;
+  --action-bg: var(--accent);
+  --action-hover: var(--accent-strong);
+  --action-ink: #211009;
+  --saved-bg: #193b30;
+  --saved-ink: #a2edbf;
+  --unsaved-bg: #493818;
+  --unsaved-ink: #ffda92;
+  --review-link: #73e4ce;
+  --error-ink: #ff9eb1;
+  --process: #59d6c3;
+  --datastore: #91b8ff;
+  --external: #dea5ec;
+  --boundary: #a7bcbb;
+  --zone-blue: #75bcff;
+  --zone-teal: #4ed8c1;
+  --zone-violet: #c3a2ff;
+  --zone-ochre: #f7be68;
+  --zone-rose: #ff92b6;
+  --zone-cyan: #68d5f3;
+  --zone-green: #a9d979;
+  --zone-indigo: #a1afff;
+  --border: #354043;
+  --control-border: #4e6061;
+  --ink: #edf5f3;
+  --muted: #a7b8b9;
+  --bg: #141a1c;
+  --surface: #1a2123;
+  --surface-2: #1f282a;
+  --surface-3: #293436;
+  --dots: #38494b;
+  --shadow: rgb(0 0 0 / 38%);
+  color-scheme: dark;
+}
+
+:root, [data-theme='dark'] {
+  --accent-wash: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  --draft-line: color-mix(in srgb, var(--dots) 34%, transparent);
+}

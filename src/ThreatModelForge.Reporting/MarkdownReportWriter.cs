@@ -63,19 +63,23 @@ namespace ThreatModelForge.Reporting
             {
                 output.Append("\n## Diagram: ").Append(Text(First(diagram.Header, "Diagram"))).Append("\n\n");
                 Field(output, "Diagram ID", diagram.Guid.ToString("D"));
-                output.Append("\n| Object ID | Name | Type |\n| --- | --- | --- |\n");
+                bool objectContext = diagram.Borders.Values.OfType<DrawingElement>().Any(element => element.GetReviewContext() != null);
+                output.Append(objectContext ? "\n| Object ID | Name | Type | Review context |\n| --- | --- | --- | --- |\n" : "\n| Object ID | Name | Type |\n| --- | --- | --- |\n");
                 foreach (DrawingElement element in diagram.Borders.Values.OfType<DrawingElement>().OrderBy(element => element.Guid))
                 {
                     output.Append("| ").Append(element.Guid.ToString("D")).Append(" | ").Append(Text(Name(element)))
-                        .Append(" | ").Append(Text(First(element.GenericTypeId, element.GetType().Name))).Append(" |\n");
+                    .Append(" | ").Append(Text(First(element.GenericTypeId, element.GetType().Name)))
+                    .Append(objectContext ? " | " + Text(element.GetReviewContext()) : string.Empty).Append(" |\n");
                 }
 
-                output.Append("\n| Flow ID | Name | Source | Target |\n| --- | --- | --- | --- |\n");
+                bool flowContext = diagram.Lines.Values.OfType<Connector>().Any(flow => flow.GetReviewContext() != null);
+                output.Append(flowContext ? "\n| Flow ID | Name | Source | Target | Review context |\n| --- | --- | --- | --- | --- |\n" : "\n| Flow ID | Name | Source | Target |\n| --- | --- | --- | --- |\n");
                 foreach (Connector flow in diagram.Lines.Values.OfType<Connector>().OrderBy(flow => flow.Guid))
                 {
                     output.Append("| ").Append(flow.Guid.ToString("D")).Append(" | ").Append(Text(Name(flow)))
                         .Append(" | ").Append(Text(Resolve(flow.SourceGuid, names)))
-                        .Append(" | ").Append(Text(Resolve(flow.TargetGuid, names))).Append(" |\n");
+                        .Append(" | ").Append(Text(Resolve(flow.TargetGuid, names)))
+                        .Append(flowContext ? " | " + Text(flow.GetReviewContext()) : string.Empty).Append(" |\n");
                 }
             }
 

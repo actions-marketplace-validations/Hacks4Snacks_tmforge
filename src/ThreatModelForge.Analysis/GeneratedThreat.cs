@@ -43,7 +43,10 @@ namespace ThreatModelForge.Analysis
                 return RuleThreatCategory.FromStride(this.Category);
             }
 
-            init => this.threatCategory = value;
+            init
+            {
+                this.threatCategory = value;
+            }
         }
 
         /// <summary>Gets the corresponding STRIDE category, when one exists.</summary>

@@ -406,6 +406,21 @@ namespace ThreatModelForge.Cli.Tests
             _ = Assert.Throws<InvalidDataException>(() => McpAuthoringTools.Apply(manifest));
         }
 
+        /// <summary>Checks that boundary annotations share the manifest text budgets.</summary>
+        [TestMethod]
+        public void Apply_RejectsOversizedBoundaryReviewContext()
+        {
+            Manifest manifest = new Manifest
+            {
+                Boundaries = new List<ManifestBoundary>
+                {
+                    new ManifestBoundary { Name = "Zone", Props = new Dictionary<string, string> { ["ReviewContext"] = new string('x', 65537) } },
+                },
+            };
+
+            _ = Assert.Throws<InvalidDataException>(() => McpAuthoringTools.Apply(manifest));
+        }
+
         /// <summary>Verifies that manifest flow resolution cannot create excessive cumulative scan work.</summary>
         [TestMethod]
         public void Apply_RejectsExcessiveRelationshipWork()

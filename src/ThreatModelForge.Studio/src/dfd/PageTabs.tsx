@@ -92,7 +92,7 @@ export function PageTabs({
               onClick={() => onSwitch(page.id)}
               onDoubleClick={() => beginRename(page)}
               onKeyDown={(event) => {
-                if (editing) {
+                if (editing || event.target !== event.currentTarget) {
                   return;
                 }
                 if (event.key === 'Enter' || event.key === ' ') {

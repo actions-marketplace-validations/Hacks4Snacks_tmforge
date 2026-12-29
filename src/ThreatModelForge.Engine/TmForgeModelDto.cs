@@ -1,6 +1,7 @@
 namespace ThreatModelForge.Engine
 {
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
     using ThreatModelForge.Model;
 
     /// <summary>
@@ -19,6 +20,11 @@ namespace ThreatModelForge.Engine
 
         /// <summary>Gets the author-owned model notes.</summary>
         public IReadOnlyList<Note>? Notes { get; init; }
+
+        /// <summary>Gets self-contained reviewer navigation when supplied by the author.</summary>
+        [JsonPropertyName("workflowGuide")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public WorkflowGuideDto? WorkflowGuide { get; init; }
 
         /// <summary>Gets the DFD elements.</summary>
         public IReadOnlyList<TmForgeElementDto>? Elements { get; init; }

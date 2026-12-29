@@ -111,6 +111,25 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M3.6 7.2l8.4 6 8.4-6" />
     </>
   ),
+  bucket: <><ellipse cx="12" cy="5.5" rx="8" ry="2.5" /><path d="m4 5.5 2 13c.5 3 11.5 3 12 0l2-13" /></>,
+  journal: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 3v18m3-13h5m-5 4h5m-5 4h3" /></>,
+  branch: <><path d="M7 6.5v11m2-5c5 0 8-2 8-6" /><circle cx="7" cy="4.5" r="2" /><circle cx="7" cy="19.5" r="2" /><circle cx="17" cy="4.5" r="2" /></>,
+  inspect: <><path d="M11 20H5V3h12v5M8 7h5" /><circle cx="15" cy="14" r="4" /><path d="m18 17 3 3" /></>,
+  open: <path d="M3 18V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2M3 19l3-8h16l-3 9H4a1 1 0 0 1-1-1Z" />,
+  save: <><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h7V3M7 21v-7h10v7" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></>,
+  moon: <path d="M20.8 13.6A9 9 0 1 1 10.4 3.2a7.2 7.2 0 0 0 10.4 10.4Z" />,
+  more: <path d="M5 12h.1m6.9 0h.1m6.9 0h.1" strokeWidth={3.5} />,
+  plus: <path d="M12 4v16M4 12h16" />,
+  forward: <path d="M3 12h18m-6-6 6 6-6 6" />,
+  exchange: <path d="M3 8h18m-4-4 4 4-4 4M21 16H3m4-4-4 4 4 4" />,
+  search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></>,
+  play: <path fill="currentColor" d="M6 4v16l13-8Z" />,
+  pause: <path strokeWidth={4} d="M8 5v14M16 5v14" />,
+  previous: <path d="M5 5v14M19 5 9 12l10 7Z" />,
+  next: <path d="M19 5v14M5 5l10 7-10 7Z" />,
+  replay: <path d="M4 4v6h6M4 10a8 8 0 1 1 1 7" />,
+  follow: <><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" /><circle cx="12" cy="12" r="3" /></>,
 
   // --- identity / secrets ---
   idbadge: (
@@ -136,6 +155,7 @@ const ICONS: Record<string, ReactNode> = {
   ),
 
   // --- network ---
+  firewall: <><rect x="2.5" y="4.5" width="19" height="15" rx="1" /><path d="M3 9.5h18M3 14.5h18M8 4.5v5m8-5v5m-4 0v5m-4 0v5m8-5v5" /></>,
   network: (
     <>
       <circle cx="12" cy="5" r="2.3" />
@@ -188,6 +208,32 @@ const STENCIL_ICON: Record<string, string> = {
   'azure-subnet': 'grid',
   'app-gateway': 'gateway',
   'private-endpoint': 'plug',
+  'azure-api-management': 'api',
+  'k8s-admission-webhook': 'plug',
+  'k8s-operator': 'hexnode',
+  'audit-log': 'journal',
+  'message-queue': 'relay',
+  'network-firewall': 'firewall',
+  'network-load-balancer': 'gateway',
+  'network-reverse-proxy': 'network',
+  'network-dns-resolver': 'globe',
+  'network-vpn-gateway': 'plug',
+  'network-bastion-host': 'server',
+  'aws-api-gateway': 'gateway',
+  'aws-lambda': 'bolt',
+  'aws-ec2': 'server',
+  'aws-s3': 'bucket',
+  'aws-sqs': 'relay',
+  'aws-iam-role': 'idbadge',
+  'source-repository': 'branch',
+  'build-runner': 'server',
+  'signing-service': 'key',
+  'provenance-store': 'journal',
+  'deployment-verifier': 'inspect',
+  'gcp-cloud-run': 'hexnode',
+  'gcp-cloud-storage': 'bucket',
+  'gcp-pubsub-topic': 'relay',
+  'gcp-service-account': 'idbadge',
 };
 
 const BASE_ICON: Record<DfdKind, string> = {
@@ -300,4 +346,28 @@ export function ShareIcon({ size = 18 }: { size?: number }) {
       <path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4" />
     </LineIcon>
   );
+}
+
+export function RailIcon({ pin = false }: { pin?: boolean }) {
+  return <LineIcon size={16}>{pin ? <path d="M8 3h8l-1 6 3 4v2H6v-2l3-4-1-6Zm4 12v6" /> : <>
+    <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" />
+  </>}</LineIcon>;
+}
+
+export function ForgeMark() {
+  return <svg className="toolbar-mark" width="36" height="36" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
+    <path d="M2 16h10v-2h25v6h-5l-6 6h-9l-3-3H9zM16 29h10l5 5v2H11v-2z" />
+    <path d="M21 10V4M15 10l-4-4M27 10l4-4" fill="none" stroke="var(--graphite-ink)" strokeWidth="2" />
+    <path d="M19 1h4v4h-4zM8 3h4v4H8zM30 3h4v4h-4z" />
+  </svg>;
+}
+
+export function StudioIcon({ name }: { name: 'inspect' | 'network' | 'journal' | 'branch' | 'bolt' | 'play' | 'pause' | 'previous' | 'next' | 'replay' | 'follow'
+  | 'browser' | 'api' | 'hexnode' | 'shieldid' | 'boxes' | 'grid' | 'key' | 'database' | 'firewall'
+  | 'open' | 'save' | 'sun' | 'moon' | 'more' | 'plus' | 'search' | 'forward' | 'exchange' }) {
+  return <LineIcon size={16}>{ICONS[name]}</LineIcon>;
+}
+
+export function MapIcon() {
+  return <LineIcon size={16}><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2V5Zm6-2v15m6-12v15" /></LineIcon>;
 }

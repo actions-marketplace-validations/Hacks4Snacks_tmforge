@@ -78,6 +78,16 @@ describe('PageTabs — switching', () => {
 });
 
 describe('PageTabs — deleting', () => {
+  it.each(['Enter', ' '])('leaves %s activation of the nested delete button to the browser', key => {
+    const callbacks = renderTabs();
+    const button = screen.getByRole('button', { name: 'Delete Payments' });
+    button.focus();
+    expect(fireEvent.keyDown(button, { key })).toBe(true);
+    expect(callbacks.onSwitch).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(callbacks.onDelete).toHaveBeenCalledWith('p2');
+  });
+
   it('deletes the page whose close button was clicked, without switching to it first', () => {
     // The close button sits inside the tab's own click handler. Without stopPropagation, deleting a
     // page would also make it active on the way out — a switch to a page that no longer exists.

@@ -54,6 +54,23 @@ namespace ThreatModelForge.Reporting.Tests
             StringAssert.Contains(styles, "prefers-color-scheme: dark");
         }
 
+        /// <summary>Routed connectors retain one arrow, ordered corners and bounds that include the detour.</summary>
+        [TestMethod]
+        public void RendersWaypointDetourInsideViewBox()
+        {
+            DrawingSurfaceModel diagram = BuildDiagram();
+            Connector flow = diagram.Lines.Values.OfType<Connector>().Single();
+            flow.Waypoints = new[] { (80, -200), (200, -200) };
+            flow.Properties.Add(new StringDisplayAttribute { Name = "Name", Value = "Detour" });
+            XElement svg = new DiagramSvgRenderer().Render(diagram);
+            XElement route = svg.Descendants(Svg + "path").Single(item => (string?)item.Attribute("class") == "tmf-connector");
+            Assert.AreEqual("M 80,20 L 80,-200 L 200,-200 L 200,30", (string?)route.Attribute("d"));
+            Assert.AreEqual("url(#arrow)", (string?)route.Attribute("marker-end"));
+            Assert.AreEqual("-34 -224 368 338", (string?)svg.Attribute("viewBox"));
+            XElement label = svg.Descendants(Svg + "text").Single(item => (string?)item.Attribute("class") == "tmf-flow-label");
+            Assert.AreEqual("145", (string?)label.Attribute("x"));
+        }
+
         /// <summary>
         /// Verifies that a long component name is wrapped and clipped to the shape while its complete
         /// value remains available as an SVG title.

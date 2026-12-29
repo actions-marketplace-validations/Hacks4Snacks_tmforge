@@ -7,6 +7,7 @@ namespace ThreatModelForge.Cli
     using System.Linq;
     using System.Text.Json;
     using System.Text.Json.Nodes;
+    using System.Text.Json.Serialization;
     using ThreatModelForge.Editing;
     using ThreatModelForge.Engine;
     using ThreatModelForge.Formats;
@@ -18,8 +19,7 @@ namespace ThreatModelForge.Cli
     /// to a model's pages, so an author never has to hand-place coordinates. Components are arranged
     /// left-to-right by their data flows inside the trust boundary they already belong to, boundaries
     /// are resized around their members, and flow labels are placed clear of the shapes and of each
-    /// other. <c>--labels</c> restricts it to the labels, which is what a model with hand-placed or
-    /// manifest-declared geometry wants.
+    /// other. <c>--labels</c> restricts changes to automatic connector handles.
     /// </summary>
     internal static class LayoutCommand
     {
@@ -36,7 +36,7 @@ namespace ThreatModelForge.Cli
                 return 1;
             }
 
-            CliArgs parsed = CliArgs.Parse(args, new[] { "node-spacing", "layer-spacing", "page" }, new[] { "labels", "check" });
+            CliArgs parsed = CliArgs.Parse(args, new[] { "node-spacing", "layer-spacing", "page", "restarts", "seed" }, new[] { "labels", "check", "plan" });
             if (parsed.Help)
             {
                 PrintUsage();
@@ -56,6 +56,17 @@ namespace ThreatModelForge.Cli
             if (string.IsNullOrEmpty(input))
             {
                 PrintUsage();
+                return 1;
+            }
+
+            if (parsed.HasFlag("plan"))
+            {
+                return Plan(parsed, input);
+            }
+
+            if (parsed.Get("restarts") != null || parsed.Get("seed") != null)
+            {
+                Console.Error.WriteLine("--restarts and --seed require --plan.");
                 return 1;
             }
 
@@ -114,43 +125,19 @@ namespace ThreatModelForge.Cli
                 return 1;
             }
 
-            int components = 0;
             int labelled = 0;
             bool persistLabels = format is not TmForgeJsonFormat;
-            List<LabelOverlap> overlaps = new List<LabelOverlap>();
-            if (!check && !labelsOnly && !LayoutOperations.TryApply(targets, options, out labelled, out string? layoutError))
+            if (!check && persistLabels && !LayoutOperations.TryApplyFile(input!, model, format, targets, options, labelsOnly, out labelled, out string? layoutError))
             {
                 Console.Error.WriteLine(layoutError);
                 return 1;
             }
 
-            foreach (DrawingSurfaceModel diagram in targets)
-            {
-                components += diagram.Borders.Values.OfType<DrawingElement>().Count(element => !(element is BorderBoundary));
-                if (check)
-                {
-                    overlaps.AddRange(DiagramLabels.Inspect(diagram, options));
-                    continue;
-                }
-
-                if (labelsOnly && persistLabels)
-                {
-                    labelled += DiagramLabels.Deconflict(diagram, options);
-                }
-
-                overlaps.AddRange(DiagramLabels.Inspect(diagram, options));
-            }
-
+            int components = targets.Sum(page => page.Borders.Values.OfType<DrawingElement>().Count(element => element is not BorderBoundary));
+            List<LabelOverlap> overlaps = targets.SelectMany(page => DiagramLabels.Inspect(page, options)).ToList();
             if (check)
             {
-                return Report(parsed, targets.Count, components, overlaps);
-            }
-
-            // Canonical JSON has no persisted connector handles. Labels-only is a no-op there;
-            // writing through its format provider would discard unrelated author-owned metadata.
-            if (persistLabels)
-            {
-                AuthoringSupport.Save(model, input!, format);
+                return Report(parsed, targets, components, overlaps);
             }
 
             if (parsed.Json)
@@ -169,10 +156,57 @@ namespace ThreatModelForge.Cli
                 Console.Error.WriteLine(!persistLabels
                     ? "Canonical JSON does not store engine label positions. Use Studio's Labels only action; no file was changed."
                     : (labelsOnly
-                    ? "Placed " + labelled + " flow label(s)"
-                    : "Laid out " + components + " component(s)") +
-                    " across " + targets.Count + " page(s) in " + input + ".");
+                        ? "Placed " + labelled + " flow label(s)"
+                        : "Laid out " + components + " component(s)") +
+                        " across " + targets.Count + " page(s) in " + input + ".");
                 WarnAboutOverlaps(overlaps);
+            }
+
+            return 0;
+        }
+
+        private static int Plan(CliArgs parsed, string input)
+        {
+            if (parsed.Positionals.Count != 1 || parsed.HasFlag("check") || parsed.HasFlag("labels")
+                || parsed.Get("node-spacing") != null || parsed.Get("layer-spacing") != null || parsed.Get("page") != null
+                || parsed.Defines.Count > 0 || parsed.Properties.Count > 0)
+            {
+                Console.Error.WriteLine("--plan accepts one topology input and only --restarts, --seed and --json.");
+                return 1;
+            }
+
+            int restarts = 0;
+            int seed = 0;
+            if ((parsed.Get("restarts") != null && !TryGetInt(parsed, "restarts", out restarts))
+                || (parsed.Get("seed") != null && !TryGetInt(parsed, "seed", out seed)))
+            {
+                Console.Error.WriteLine("--restarts and --seed must be integers.");
+                return 1;
+            }
+
+            string json = input == "-" ? Console.In.ReadToEnd() : File.ReadAllText(input);
+            PlanRequest request = JsonSerializer.Deserialize<PlanRequest>(json, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+                RespectNullableAnnotations = true,
+                AllowDuplicateProperties = false,
+            }) ?? throw new JsonException("A layout plan request is required.");
+            var (pages, baseline) = LayoutPlanner.Generate(request.Pages, restarts, seed);
+            if (parsed.Json)
+            {
+                CliJson.WriteEnvelope("layout", new { pages, baseline });
+            }
+            else
+            {
+                foreach (LayoutPlanner.Placement page in pages)
+                {
+                    Console.Out.WriteLine($"Page '{page.Id}': {page.Boxes.Count} shapes, {page.Crossings} predicted crossings, {page.Length} total edge length.");
+                    foreach (string warning in page.Warnings)
+                    {
+                        Console.Error.WriteLine("WARNING: " + warning);
+                    }
+                }
             }
 
             return 0;
@@ -262,12 +296,15 @@ namespace ThreatModelForge.Cli
         /// when any remain so a publishing gate can depend on the diagram being legible.
         /// </summary>
         /// <param name="parsed">The parsed arguments.</param>
-        /// <param name="pages">The number of pages inspected.</param>
+        /// <param name="targets">The pages inspected.</param>
         /// <param name="components">The number of components inspected.</param>
         /// <param name="overlaps">The collisions found.</param>
         /// <returns>Zero when the diagram is legible; one when it is not.</returns>
-        private static int Report(CliArgs parsed, int pages, int components, List<LabelOverlap> overlaps)
+        private static int Report(CliArgs parsed, List<DrawingSurfaceModel> targets, int components, List<LabelOverlap> overlaps)
         {
+            int pages = targets.Count;
+            var obstructions = targets.SelectMany(page => LayoutOperations.InspectRoutes(page)
+                .Select(item => new { diagramId = page.Guid, flowId = item.FlowId, shapeIds = item.ShapeIds })).ToArray();
             if (parsed.Json)
             {
                 CliJson.WriteEnvelope("layout", new
@@ -275,6 +312,8 @@ namespace ThreatModelForge.Cli
                     pages,
                     components,
                     labelOverlaps = overlaps.Count,
+                    obstructedRoutes = obstructions.Length,
+                    routeObstructions = obstructions,
                     overlaps = overlaps.Select(overlap => new
                     {
                         flow = overlap.Flow,
@@ -295,6 +334,11 @@ namespace ThreatModelForge.Cli
                 {
                     Console.Error.WriteLine("  '" + overlap.Flow + "' is covered by the " + overlap.Kind + " '" + overlap.ObstructedBy + "'.");
                 }
+            }
+
+            if (!parsed.Json && obstructions.Length > 0)
+            {
+                Console.Error.WriteLine($"{obstructions.Length} connector(s) pass through unrelated components. Inspect the routes with --check --json.");
             }
 
             return overlaps.Count == 0 ? 0 : 1;
@@ -336,12 +380,19 @@ namespace ThreatModelForge.Cli
             Console.Error.WriteLine("Auto-lay-out a model's pages (layered, trust-boundary aware, with flow labels placed).");
             Console.Error.WriteLine("Usage:");
             Console.Error.WriteLine("  tmforge layout [--page <name|index>] [--node-spacing <n>] [--layer-spacing <n>] [--labels] [--check] [--json] <model>");
+            Console.Error.WriteLine("  tmforge layout --plan <topology.json|-> [--restarts <0..64>] [--seed <n>] [--json]");
             Console.Error.WriteLine();
             Console.Error.WriteLine("Arranges components by their data flows so you need not hand-place coordinates.");
             Console.Error.WriteLine("Components keep the trust boundary they were in; boundaries are resized around them.");
             Console.Error.WriteLine("Refuses layout without writing if any page's boundary memberships or flow crossings would change.");
-            Console.Error.WriteLine("  --labels  Place only the flow labels, leaving hand-placed shapes exactly where they are.");
-            Console.Error.WriteLine("  --check   Report obstructed flow labels without writing; exits 1 when any remain.");
+            Console.Error.WriteLine("  --labels  Route automatic curves and place labels without rearranging shapes.");
+            Console.Error.WriteLine("  --check   Inspect labels and native routes without writing. Obstructed labels exit 1; route obstructions are advisory.");
+            Console.Error.WriteLine("  --plan    Plan initial geometry from explicit page topology without writing. Use - for stdin and --json for rectangles.");
+        }
+
+        private sealed class PlanRequest
+        {
+            public IReadOnlyList<LayoutPlanner.Page> Pages { get; init; } = Array.Empty<LayoutPlanner.Page>();
         }
     }
 }

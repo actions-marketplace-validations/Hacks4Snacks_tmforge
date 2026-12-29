@@ -53,6 +53,7 @@
 
   <ItemGroup Condition="'$(BuildStudio)' == 'true'">
     <StudioInput Include="$(StudioDir)/src/**/*" />
+    <StudioInput Include="$(StudioDir)/../../examples/webshop.manifest.json" />
     <StudioInput Include="$(StudioDir)/index.html;$(StudioDir)/package.json;$(StudioDir)/package-lock.json;$(StudioDir)/tsconfig.json;$(StudioDir)/vite.config.ts" />
   </ItemGroup>
 

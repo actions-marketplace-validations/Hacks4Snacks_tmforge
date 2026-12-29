@@ -71,7 +71,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
 
             using var target = new DescriptiveSpecificComponentNameRule();
             MockMessageWriter writer = new MockMessageWriter();
-            Dictionary<string, string> vars = new ()
+            Dictionary<string, string> vars = new()
             {
                 {
                     GeneralPurposeComponentSet.VariableName,
@@ -116,8 +116,8 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             }
 
             using var target = new DescriptiveSpecificComponentNameRule();
-            MockMessageWriter writer = new ();
-            Dictionary<string, string> vars = new ()
+            MockMessageWriter writer = new();
+            Dictionary<string, string> vars = new()
             {
             };
 

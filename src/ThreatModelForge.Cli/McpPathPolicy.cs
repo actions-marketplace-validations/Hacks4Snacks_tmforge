@@ -575,7 +575,11 @@ namespace ThreatModelForge.Cli
 
             public override long Position
             {
-                get => this.inner.Position;
+                get
+                {
+                    return this.inner.Position;
+                }
+
                 set
                 {
                     this.EnsureWithinLimit(value);

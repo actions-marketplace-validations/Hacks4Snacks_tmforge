@@ -17,6 +17,17 @@ function edge(id: string, source: string, target: string, properties?: Record<st
 }
 
 describe('cloneGraph', () => {
+  it('remaps nested boundary references only when the parent was also copied', () => {
+    const outer: DfdNode = { ...node('outer', 0, 0, { Alias: 'Platform', BoundaryColor: 'blue' }), type: 'boundary' };
+    const inner: DfdNode = { ...node('inner', 0, 0, { Boundary: 'Platform' }), type: 'boundary' };
+    const service = node('worker', 0, 0, { Boundary: 'inner', ServiceGroup: 'Processing' });
+    const copy = (nodes: DfdNode[]) => cloneGraph(nodes, [], { x: 32, y: 32 }, sequentialIds()).nodes;
+    expect(copy([service, inner, outer]).map(item => item.data.properties)).toEqual([
+      { Boundary: 'id-1', ServiceGroup: 'Processing' }, { Boundary: 'id-2' }, { Alias: 'Platform', BoundaryColor: 'blue' },
+    ]);
+    expect(copy([service])[0].data.properties?.Boundary).toBe('inner');
+  });
+
   it('assigns fresh ids, offsets positions, and marks clones selected — leaving the source untouched', () => {
     const source = node('a', 10, 20);
     const { nodes } = cloneGraph([source], [], { x: 5, y: 7 }, sequentialIds());
@@ -47,6 +58,14 @@ describe('cloneGraph', () => {
   it('drops an edge with an endpoint outside the selection', () => {
     const { edges } = cloneGraph([node('a')], [edge('e1', 'a', 'z')], { x: 0, y: 0 }, sequentialIds());
     expect(edges).toHaveLength(0);
+  });
+
+  it('translates copied route corners with their nodes without changing the source', () => {
+    const source = edge('route', 'a', 'b');
+    source.data!.waypoints = [{ x: 10, y: -7 }, { x: 20, y: 30 }];
+    const { edges } = cloneGraph([node('a'), node('b')], [source], { x: 5, y: 9 }, sequentialIds());
+    expect(edges[0].data?.waypoints).toEqual([{ x: 15, y: 2 }, { x: 25, y: 39 }]);
+    expect(source.data!.waypoints).toEqual([{ x: 10, y: -7 }, { x: 20, y: 30 }]);
   });
 
   it('deep-copies mutable payloads so editing a clone never mutates the source', () => {

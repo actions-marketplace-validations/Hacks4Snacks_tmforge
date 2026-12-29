@@ -2,7 +2,7 @@
   "name": "tmforge",
   "displayName": "Threat Model Forge",
   "description": "Edit and analyze native TM7 and JSON threat models in Studio within VS Code",
-  "version": "0.14.0",
+  "version": "0.16.0",
   "publisher": "hacks4snacks",
   "license": "MIT",
   "homepage": "https://github.com/Hacks4Snacks/tmforge#readme",
@@ -62,7 +62,7 @@
         "tmforge.copilot.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable the bundled threat-modeling skill and Copilot tools. Model content returned by tools becomes part of the Copilot conversation."
+          "description": "Enable Studio's Copilot panel, bundled threat-modeling skill and Copilot tools. Submitted context, attachments and tool results are shared with Copilot."
         }
       }
     },
@@ -267,10 +267,10 @@
     "package": "vsce package --no-dependencies --changelog-path out/CHANGELOG.md"
   },
   "devDependencies": {
-    "@types/node": "22.x",
-    "@types/vscode": "^1.103.0",
-    "@vscode/test-electron": "^3.0.0",
-    "@vscode/vsce": "^4.0.0",
+    "@types/node": "^22.20.7",
+    "@types/vscode": "~1.138.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.0",
     "typescript": "^5.9.3"
   }
 }

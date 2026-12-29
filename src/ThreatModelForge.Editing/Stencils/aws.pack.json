@@ -1,0 +1,15 @@
+{
+  "id": "aws",
+  "name": "AWS Core",
+  "useSchemaDefaults": true,
+  "stencils": [
+    { "id": "aws-api-gateway", "base": "process", "label": "Amazon API Gateway", "category": "Compute & APIs", "blurb": "API entry point for backend integrations", "tags": ["aws", "amazon", "api gateway", "apigw", "http", "rest"] },
+    { "id": "aws-lambda", "base": "process", "label": "AWS Lambda", "category": "Compute & APIs", "blurb": "Function invoked by a request or event", "tags": ["aws", "lambda", "function", "serverless", "faas"] },
+    { "id": "aws-ec2", "base": "process", "label": "Amazon EC2", "category": "Compute & APIs", "blurb": "Virtual machine running a workload", "tags": ["aws", "ec2", "elastic compute cloud", "instance", "vm"] },
+    { "id": "aws-s3", "base": "datastore", "label": "Amazon S3 Bucket", "category": "Storage & Messaging", "blurb": "Bucket holding objects and their metadata", "tags": ["aws", "s3", "simple storage service", "bucket", "object storage"] },
+    { "id": "aws-sqs", "base": "datastore", "label": "Amazon SQS Queue", "category": "Storage & Messaging", "blurb": "Messages awaiting delivery to consumers", "tags": ["aws", "sqs", "simple queue service", "message queue", "fifo"] },
+    { "id": "aws-rds", "base": "datastore", "label": "Amazon RDS", "category": "Storage & Messaging", "blurb": "Managed relational database", "tags": ["aws", "rds", "sql", "database", "relational database service"] },
+    { "id": "aws-iam-role", "base": "external", "label": "AWS IAM Role", "category": "Identity & Boundaries", "blurb": "AWS identity that a principal can assume", "tags": ["aws", "iam", "role", "principal", "assume role"] },
+    { "id": "aws-account", "base": "boundary", "label": "AWS Account", "category": "Identity & Boundaries", "blurb": "Account ownership and policy scope", "tags": ["aws", "amazon", "account", "boundary", "cross-account"] }
+  ]
+}

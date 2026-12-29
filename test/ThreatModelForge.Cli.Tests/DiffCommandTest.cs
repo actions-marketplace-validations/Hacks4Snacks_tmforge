@@ -187,6 +187,34 @@ namespace ThreatModelForge.Cli.Tests
                 crossing.GetProperty("added").EnumerateArray().Single().GetProperty("name").GetString());
         }
 
+        /// <summary>Decision-only changes are visible in both review formats, with Markdown-safe multi-line evidence.</summary>
+        [TestMethod]
+        public void ReviewIncludesDecisionEvidenceAndRetainsAuthorIds()
+        {
+            const string original = """
+                {"schema":"tmforge-json","version":"0.1","elements":[{"id":"service","kind":"process","name":"Orders","x":0,"y":0}],"flows":[],
+                 "threats":[{"id":"manual:orders","manual":true,"category":"Repudiation","state":"Accepted","title":"Audit","justification":"Prior","elementIds":["service"]}]}
+                """;
+            string baseline = Path.Join(this.WorkingDirectory, "base.tmforge.json");
+            string proposed = Path.Join(this.WorkingDirectory, "proposed.tmforge.json");
+            File.WriteAllText(baseline, original);
+            File.WriteAllText(proposed, original.Replace("Prior", "New|reason\\n<evidence>"));
+
+            (int exit, string markdown) = Capture(new[] { "--review", baseline, proposed });
+            Assert.AreEqual(0, exit);
+            StringAssert.Contains(markdown, "### Decisions (1)");
+            StringAssert.Contains(markdown, "| justification | Prior | New&#124;reason<br />&#60;evidence&#62; |");
+            (int jsonExit, string output) = Capture(new[] { "--review", baseline, proposed, "--json" });
+            Assert.AreEqual(0, jsonExit);
+            using JsonDocument document = JsonDocument.Parse(output);
+            JsonElement result = document.RootElement.GetProperty("data");
+            Assert.IsTrue(result.GetProperty("decisionsAvailable").GetBoolean());
+            JsonElement change = result.GetProperty("changes").EnumerateArray().Single();
+            Assert.AreEqual("manual:orders", change.GetProperty("threatId").GetString());
+            Assert.AreEqual("service", change.GetProperty("baselineElementIds")[0].GetString());
+            Assert.AreEqual("New|reason\n<evidence>", change.GetProperty("properties")[0].GetProperty("to").GetString());
+        }
+
         private static (int Exit, string Output) Capture(string[] args)
         {
             using StringWriter writer = new StringWriter();

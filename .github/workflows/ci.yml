@@ -13,6 +13,22 @@ permissions:
   contents: read
 
 jobs:
+  docs:
+    name: Documentation build and links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: build/requirements-docs.txt
+      - name: Build and verify the user guides
+        run: |
+          python -m pip install -r build/requirements-docs.txt
+          python -m mkdocs build --strict
+          python build/check-pages.py artifacts/pages/docs
+
   plugin-tests:
     name: Copilot plugin (${{ matrix.os }}, Python ${{ matrix.python }})
     strategy:
@@ -50,13 +66,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Set up Node for Studio
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: src/ThreatModelForge.Studio/package-lock.json
+
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.301
+          dotnet-version: 10.0.403
 
       - name: Build
         run: dotnet build dirs.proj -c Release
+
+      - name: Exercise Strider with the built layout planner
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          TMFORGE_PLUGIN_TEST_CLI: 'dotnet "${{ github.workspace }}/out/Release-x64/ThreatModelForge.Cli/net10.0/tmforge.dll"'
+        run: python3 -B -m unittest discover -s test/plugin -k FlowLabelSpacingTests -k round_trip_through_real_tmforge
 
       - name: Test
         run: >
@@ -81,7 +110,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 22.23.4
           cache: npm
           cache-dependency-path: src/ThreatModelForge.Studio/package-lock.json
 
@@ -109,7 +138,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.301
+          dotnet-version: 10.0.403
 
       # The browser-wasm project is opt-in (BuildWasm) and excluded from dirs.proj,
       # so publish it directly. This catches interop signature drift and trimming
@@ -139,7 +168,7 @@ jobs:
       - name: Set up Node for the VS Code extension
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 22.23.4
           cache: npm
           cache-dependency-path: src/ThreatModelForge.Vscode/package-lock.json
 
@@ -246,7 +275,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.301
+          dotnet-version: 10.0.403
 
       - name: Publish CLI
         run: dotnet publish src/ThreatModelForge.Cli/ThreatModelForge.Cli.csproj -c Release -o artifacts/cli
@@ -319,6 +348,31 @@ jobs:
           script = action.fetch('runs').fetch('steps').find { |step| step['id'] == 'review' }.fetch('run')
           comment = action.fetch('runs').fetch('steps').find { |step| step['name'] == 'Comment the review on the pull request' }.fetch('run')
           mocks = "curl() { printf '%s' \"$TEST_FILES\"; }\ndocker() { return 99; }\n"
+          decision_mocks = <<~'BASH'
+            curl() { printf '%s' '[{"status":"modified","filename":"shop.tm7"}]'; }
+            docker() {
+              if [[ "$*" == *' --review '* && "$LEGACY" == false ]]; then
+                printf '%s' '{"data":{"success":true,"decisionsAvailable":true,"changes":[{"section":"decisions","title":"Private rationale"},{"section":"findings"}]}}'
+              else
+                printf '%s' '{"data":{"summary":{"added":0,"removed":0,"modified":0},"added":[],"removed":[],"modified":[]}}'
+              fi
+            }
+          BASH
+          %w[off enabled legacy].each do |mode|
+            Dir.mktmpdir('tmforge-decisions-') do |root|
+              env = %w[REVIEW_TOKEN REVIEW_API REVIEW_REPO REVIEW_PR REVIEW_BASE REVIEW_IMAGE].to_h { |key| [key, 'mock'] }
+              env.merge!('REVIEW_MODELS' => '**/*.tm7', 'REVIEW_DIR' => 'reports', 'GITHUB_OUTPUT' => 'output',
+                         'REVIEW_DECISIONS' => (mode != 'off').to_s, 'LEGACY' => (mode == 'legacy').to_s)
+              stdout, stderr, status = Open3.capture3(env, 'bash', stdin_data: decision_mocks + script, chdir: root)
+              raise "#{mode}: #{stdout}\n#{stderr}" unless status.success?
+              body = File.read(File.join(root, 'reports/review.md'))
+              data = JSON.parse(File.read(File.join(root, 'reports/review.json'))).first
+              raise 'decision content leaked into comment' if body.include?('Private rationale')
+              raise 'unexpected opt-in' if mode == 'off' && data.key?('decisions')
+              raise 'missing decisions' if mode == 'enabled' && (data.fetch('decisions').map { |row| row['title'] } != ['Private rationale'] || !body.include?('1 decision change'))
+              raise 'missing capability treated as zero' if mode == 'legacy' && (!data.fetch('decisions').nil? || !body.include?('decisions unavailable'))
+            end
+          end
           comment_mocks = <<~BASH
             curl() {
               local verb='' payload=''

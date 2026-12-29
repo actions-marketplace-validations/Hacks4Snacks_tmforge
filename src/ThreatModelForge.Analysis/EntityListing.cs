@@ -1,6 +1,7 @@
 namespace ThreatModelForge.Analysis
 {
     using System;
+    using System.Text.Json.Serialization;
     using ThreatModelForge.Model;
     using ThreatModelForge.Model.Abstracts;
 
@@ -24,6 +25,10 @@ namespace ThreatModelForge.Analysis
         /// Gets or sets the text displayed in the TM Tool.
         /// </summary>
         public string? Name { get; set; }
+
+        /// <summary>Gets or sets the optional reviewer narrative for this object or flow.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ReviewContext { get; set; }
 
         /// <summary>
         /// Gets or sets the text displayed in the TM Tool for the type of entity.
@@ -66,6 +71,7 @@ namespace ThreatModelForge.Analysis
             this.DiagramID = diagram.Guid;
             this.ID = source.Guid;
             this.Name = source.Name();
+            this.ReviewContext = source.GetReviewContext();
             this.HeaderName = source.HeaderName();
             this.IsExternalInteractor = source.IsExternalInteractor();
             this.TypeID = source.TypeId;

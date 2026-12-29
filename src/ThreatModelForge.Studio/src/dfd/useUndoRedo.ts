@@ -8,6 +8,11 @@ interface Snapshot<DocumentState> {
   document?: DocumentState;
 }
 
+interface HistoryEntry<DocumentState> {
+  before: Snapshot<DocumentState>;
+  after?: Snapshot<DocumentState>;
+}
+
 const MAX_HISTORY = 50;
 
 /**
@@ -21,7 +26,7 @@ export function useUndoRedo<DocumentState = undefined>(
   edges: DfdEdge[],
   setNodes: Dispatch<SetStateAction<DfdNode[]>>,
   setEdges: Dispatch<SetStateAction<DfdEdge[]>>,
-  document?: { value: DocumentState; restore: (value: DocumentState) => void },
+  document?: { value: DocumentState; restore: (value: DocumentState) => void; initialUndo?: () => Snapshot<DocumentState> | undefined },
 ) {
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -30,9 +35,13 @@ export function useUndoRedo<DocumentState = undefined>(
   const documentRef = useRef(document);
   documentRef.current = document;
 
-  const past = useRef<Snapshot<DocumentState>[]>([]);
-  const future = useRef<Snapshot<DocumentState>[]>([]);
-  const [canUndo, setCanUndo] = useState(false);
+  const [initialPast] = useState(() => {
+    const snapshot = document?.initialUndo?.();
+    return snapshot ? [{ before: snapshot }] : [];
+  });
+  const past = useRef<HistoryEntry<DocumentState>[]>(initialPast);
+  const future = useRef<Required<HistoryEntry<DocumentState>>[]>([]);
+  const [canUndo, setCanUndo] = useState(initialPast.length > 0);
   const [canRedo, setCanRedo] = useState(false);
 
   const refresh = useCallback(() => {
@@ -40,46 +49,52 @@ export function useUndoRedo<DocumentState = undefined>(
     setCanRedo(future.current.length > 0);
   }, []);
 
+  const capture = useCallback(() => ({ nodes: nodesRef.current, edges: edgesRef.current, document: documentRef.current?.value }), []);
+  const restore = useCallback((snapshot: Snapshot<DocumentState>) => {
+    setNodes(snapshot.nodes);
+    setEdges(snapshot.edges);
+    if (snapshot.document !== undefined) documentRef.current?.restore(snapshot.document);
+  }, [setNodes, setEdges]);
+
+  const beforePageVisit = useCallback(() => {
+    const last = past.current.at(-1);
+    if (last && !last.after) last.after = capture();
+  }, [capture]);
+
   const takeSnapshot = useCallback(() => {
-    past.current.push({ nodes: nodesRef.current, edges: edgesRef.current, document: documentRef.current?.value });
+    past.current.push({ before: capture() });
     if (past.current.length > MAX_HISTORY) {
       past.current.shift();
     }
     future.current = [];
     refresh();
-  }, [refresh]);
+  }, [capture, refresh]);
 
   const undo = useCallback(() => {
     const previous = past.current.pop();
     if (!previous) {
       return;
     }
-    future.current.push({ nodes: nodesRef.current, edges: edgesRef.current, document: documentRef.current?.value });
-    setNodes(previous.nodes);
-    setEdges(previous.edges);
-    if (previous.document !== undefined) documentRef.current?.restore(previous.document);
+    future.current.push({ before: previous.before, after: previous.after ?? capture() });
+    restore(previous.before);
     refresh();
-  }, [setNodes, setEdges, refresh]);
+  }, [capture, restore, refresh]);
 
   const redo = useCallback(() => {
     const next = future.current.pop();
     if (!next) {
       return;
     }
-    past.current.push({ nodes: nodesRef.current, edges: edgesRef.current, document: documentRef.current?.value });
-    setNodes(next.nodes);
-    setEdges(next.edges);
-    if (next.document !== undefined) documentRef.current?.restore(next.document);
+    past.current.push(next);
+    restore(next.after);
     refresh();
-  }, [setNodes, setEdges, refresh]);
+  }, [restore, refresh]);
 
-  // Drop all history. Called when the active page changes or a new model is loaded, so undo never
-  // reaches back across a page switch onto the wrong graph.
   const reset = useCallback(() => {
     past.current = [];
     future.current = [];
     refresh();
   }, [refresh]);
 
-  return { takeSnapshot, undo, redo, canUndo, canRedo, reset };
+  return { takeSnapshot, beforePageVisit, undo, redo, canUndo, canRedo, reset };
 }

@@ -17,7 +17,7 @@ from typing import Any, Literal
 from unittest.mock import patch
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugins" / "tmforge"
-SKILL = PLUGIN / "skills" / "threat-modeling"
+SKILL = PLUGIN / "skills" / "strider-threat-modeling"
 
 
 SCRIPTS = SKILL / "scripts"
@@ -71,7 +71,6 @@ class ChangedPackagesTests(unittest.TestCase):
         package = (root or self.root) / "threat-models" / "example"
         package.mkdir(parents=True)
         document = json.loads((SKILL / "assets" / "analysis.example.json").read_text())
-        document["scope"]["mode"] = "verify"
         document["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing-model.tm7",
@@ -212,7 +211,7 @@ class ChangedPackagesTests(unittest.TestCase):
             installed,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".mypy_cache"),
         )
-        self.scripts = installed / "skills" / "threat-modeling" / "scripts"
+        self.scripts = installed / "skills" / "strider-threat-modeling" / "scripts"
         self.assert_ok(self.run_script("validate_changed_packages.py", "self-test"))
         self.assert_ok(self.changed("snapshot"))
         self.package()
@@ -240,7 +239,6 @@ class PackageDiscoveryTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        document["scope"]["mode"] = "verify"
         document["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing-model.tm7",
@@ -387,7 +385,6 @@ class PackageDiscoveryTests(unittest.TestCase):
     def test_link_substitution_is_rejected_without_changing_baseline(self) -> None:
         for name in (
             "analysis.json",
-            "data-flow.md",
             "threat-model.md",
             "model.tm7",
             "model.tm.json",
@@ -534,7 +531,6 @@ class PackageDiscoveryTests(unittest.TestCase):
         orphan = self.root / "orphan"
         orphan.mkdir()
         for name in (
-            "data-flow.md",
             "threat-model.md",
             "model.tm7",
             "model.tm.json",
@@ -599,7 +595,7 @@ class PackageDiscoveryTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[command.index("--timeout") + 1], "90")
         self.assertEqual(command[command.index("--tmforge") + 1], "wrapper --")
-        self.assertEqual(run.call_args.kwargs["timeout"], 30 + 90 * (1 + 2 * (9 + 1)))
+        self.assertEqual(run.call_args.kwargs["timeout"], 30 + 90 * (1 + 2 * (11 + 1)))
 
     def test_timeout_cli_is_forwarded_and_must_be_positive(self) -> None:
         arguments = [
@@ -663,17 +659,18 @@ class PackageDiscoveryTests(unittest.TestCase):
         self.assertIn("nested-package", output)
         self.assertTrue(self.baseline.is_file())
 
-    def test_unrelated_and_excluded_files_do_not_create_packages(self) -> None:
+    def test_unmanaged_files_do_not_create_or_change_packages(self) -> None:
+        before = self.checker.snapshot_packages(self.root)
         unrelated = self.root / "unrelated"
         unrelated.mkdir()
         (unrelated / "README.md").write_text("# Notes", encoding="utf-8")
+        for directory in (unrelated, self.package):
+            (directory / "data-flow.md").write_text("# Notes", encoding="utf-8")
         for excluded in self.checker.SKIP_DIRECTORIES:
             directory = self.root / excluded
             directory.mkdir()
             (directory / "model.tm7").write_text("fixture", encoding="utf-8")
-        self.assertEqual(
-            list(self.checker.snapshot_packages(self.root)), ["packages/example"]
-        )
+        self.assertEqual(self.checker.snapshot_packages(self.root), before)
 
 
 class BaselineStorageTests(unittest.TestCase):

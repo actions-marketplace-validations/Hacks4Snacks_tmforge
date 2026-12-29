@@ -188,6 +188,16 @@ namespace ThreatModelForge.Reporting
                 minY = Math.Min(minY, Math.Min(line.SourceY, line.TargetY));
                 maxX = Math.Max(maxX, Math.Max(line.SourceX, line.TargetX));
                 maxY = Math.Max(maxY, Math.Max(line.SourceY, line.TargetY));
+                if (line is Connector connector && connector.Waypoints is { } points)
+                {
+                    foreach ((int x, int y) in points)
+                    {
+                        minX = Math.Min(minX, x);
+                        minY = Math.Min(minY, y);
+                        maxX = Math.Max(maxX, x);
+                        maxY = Math.Max(maxY, y);
+                    }
+                }
             }
 
             if (minX == int.MaxValue)
@@ -257,10 +267,22 @@ namespace ThreatModelForge.Reporting
         {
             XElement group = new XElement(Svg + "g");
             (int handleX, int handleY) = EffectiveHandle(connector);
+            int labelX = (connector.SourceX + (2 * handleX) + connector.TargetX) / 4;
+            int labelY = (connector.SourceY + (2 * handleY) + connector.TargetY) / 4;
+            string path = string.Format(CultureInfo.InvariantCulture, "M {0},{1} Q {2},{3} {4},{5}", connector.SourceX, connector.SourceY, handleX, handleY, connector.TargetX, connector.TargetY);
+            if (connector.Waypoints is { Count: > 0 } points)
+            {
+                List<(int X, int Y)> vertices = new List<(int X, int Y)> { (connector.SourceX, connector.SourceY) };
+                vertices.AddRange(points);
+                vertices.Add((connector.TargetX, connector.TargetY));
+                path = string.Join(" ", vertices.Select((point, index) => FormattableString.Invariant($"{(index == 0 ? "M" : "L")} {point.X},{point.Y}")));
+                (labelX, labelY) = PolylineMidpoint(vertices);
+            }
+
             group.Add(new XElement(
                 Svg + "path",
                 new XAttribute("class", "tmf-connector"),
-                new XAttribute("d", string.Format(CultureInfo.InvariantCulture, "M {0},{1} Q {2},{3} {4},{5}", connector.SourceX, connector.SourceY, handleX, handleY, connector.TargetX, connector.TargetY)),
+                new XAttribute("d", path),
                 new XAttribute("fill", "none"),
                 new XAttribute("stroke", "#475569"),
                 new XAttribute("stroke-width", 2.25),
@@ -270,12 +292,29 @@ namespace ThreatModelForge.Reporting
             string name = GetElementName(connector);
             if (!string.IsNullOrEmpty(name))
             {
-                int labelX = (connector.SourceX + (2 * handleX) + connector.TargetX) / 4;
-                int labelY = ((connector.SourceY + (2 * handleY) + connector.TargetY) / 4) - 4;
-                group.Add(CreateFlowLabel(labelX, labelY, name));
+                group.Add(CreateFlowLabel(labelX, labelY - 4, name));
             }
 
             return group;
+        }
+
+        private static (int X, int Y) PolylineMidpoint(IReadOnlyList<(int X, int Y)> vertices)
+        {
+            double[] lengths = vertices.Skip(1).Select((point, index) => Math.Sqrt(Math.Pow((double)point.X - vertices[index].X, 2) + Math.Pow((double)point.Y - vertices[index].Y, 2))).ToArray();
+            double remaining = lengths.Sum() / 2;
+            for (int index = 0; index < lengths.Length; index++)
+            {
+                if (remaining <= lengths[index])
+                {
+                    (int x, int y) = vertices[index];
+                    double fraction = lengths[index] == 0 ? 0 : remaining / lengths[index];
+                    return ((int)Math.Round(x + (fraction * ((double)vertices[index + 1].X - x))), (int)Math.Round(y + (fraction * ((double)vertices[index + 1].Y - y))));
+                }
+
+                remaining -= lengths[index];
+            }
+
+            return vertices[0];
         }
 
         private static (int X, int Y) EffectiveHandle(LineElement line)

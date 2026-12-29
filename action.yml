@@ -140,6 +140,13 @@ inputs:
       complete per-model .findings.md artifacts. Requires a CLI image supporting Markdown reports.
     required: false
     default: summary
+  review-decisions:
+    description: >-
+      For modified models, include author-owned threat and note changes in review.json and counts
+      in the PR summary. The artifact can include sensitive rationale. Requires review: on and a
+      CLI image supporting diff --review.
+    required: false
+    default: "false"
   review-comment:
     description: >-
       Keep a single pull-request comment up to date with the review summary. Requires
@@ -608,6 +615,7 @@ runs:
         REVIEW_RULESET: ${{ inputs.ruleset }}
         REVIEW_SUPPRESSIONS: ${{ inputs.suppression-file }}
         REVIEW_FORMAT: ${{ inputs.review-format }}
+        REVIEW_DECISIONS: ${{ inputs.review-decisions }}
       run: |
         set -uo pipefail
 
@@ -761,6 +769,19 @@ runs:
           results=$(jq --arg p "$path" --argjson d "$diff_json" \
             '. + [{model: $p, change: "modified", summary: $d.data.summary, detail: $d.data}]' <<< "$results")
 
+          if [[ "${REVIEW_DECISIONS:-false}" == true ]]; then
+            if decision_file=$(mktemp "$base_root/decisions.XXXXXXXX") &&
+              docker run --rm -v "$PWD":/work:ro -w /work "$REVIEW_IMAGE" \
+                diff "$dest" "$path" --review --json 2>/dev/null |
+                jq -ce '.data | select(.success == true and .decisionsAvailable == true and (.changes | type == "array"))
+                  | [.changes[] | select(.section == "decisions")]' > "$decision_file"; then
+              results=$(jq --slurpfile decisions "$decision_file" '.[-1].decisions = $decisions[0]' <<< "$results")
+            else
+              echo "::warning::Decision comparison unavailable. Check the model and CLI image version."
+              results=$(jq '.[-1].decisions = null' <<< "$results")
+            fi
+          fi
+
           # `analysis diff` exits 2 when findings were introduced, so the delta is read from its
           # output rather than its status. A model whose delta cannot be produced keeps its structural
           # diff instead of losing the whole entry.
@@ -796,6 +817,10 @@ runs:
               + (if (.summary.crossingChanges // 0) > 0
                  then ", \(.summary.crossingChanges) crossing change(s)"
                  else "" end)
+                + (if has("decisions") then
+                   if .decisions == null then ", decisions unavailable"
+                   else ", \(.decisions | length) decision change(s)" end
+                  else "" end)
               + (if (.findings.introduced // 0) > 0
                  then ", **\(.findings.introduced) new finding(s)**"
                  else "" end)
@@ -1011,7 +1036,7 @@ runs:
     - name: Upload SARIF to code scanning
       # Runs even when analysis found issues, so results always reach the Security tab before the gate.
       if: ${{ always() && inputs.upload-sarif == 'true' }}
-      uses: github/codeql-action/upload-sarif@v4.38.3
+      uses: github/codeql-action/upload-sarif@v4.39.6
       with:
         sarif_file: ${{ inputs.sarif-directory }}
         category: ${{ inputs.category }}

@@ -12,6 +12,7 @@ namespace ThreatModelForge.Model.Abstracts
     {
         private int handleX;
         private int handleY;
+        private (int X, int Y)? bendOffset;
         private string? portSource;
         private string? portTarget;
 
@@ -23,7 +24,7 @@ namespace ThreatModelForge.Model.Abstracts
         [DataMember]
         public int HandleX
         {
-            get => this.handleX != 0 ? this.handleX : (this.SourceX + this.TargetX) / 2;
+            get => this.handleX != 0 || this.bendOffset.HasValue ? this.handleX : (this.SourceX + this.TargetX) / 2;
             set => this.handleX = value;
         }
 
@@ -34,8 +35,25 @@ namespace ThreatModelForge.Model.Abstracts
         [DataMember]
         public int HandleY
         {
-            get => this.handleY != 0 ? this.handleY : (this.SourceY + this.TargetY) / 2;
+            get => this.handleY != 0 || this.bendOffset.HasValue ? this.handleY : (this.SourceY + this.TargetY) / 2;
             set => this.handleY = value;
+        }
+
+        /// <summary>Gets or sets an authored curve-midpoint displacement. Native XML stores the resulting handle; null requests automatic routing.</summary>
+        [IgnoreDataMember]
+        public (int X, int Y)? BendOffset
+        {
+            get
+            {
+                return this.bendOffset;
+            }
+
+            set
+            {
+                this.handleX = checked(((this.SourceX + this.TargetX) / 2) + (2 * (value?.X ?? 0)));
+                this.handleY = checked(((this.SourceY + this.TargetY) / 2) + (2 * (value?.Y ?? 0)));
+                this.bendOffset = value;
+            }
         }
 
         /// <summary>

@@ -6,7 +6,7 @@ Reports whether the Microsoft Threat Modeling Tool can open each .tm7 in a direc
 .DESCRIPTION
 Loads every model through MTMT's own ObjectModel and reads ModelLoadHasIssues / ModelLoadIssues,
 which is what DashboardViewModel inspects before it raises the "coordinates are corrupted" dialog.
-A model whose construction throws is a hard refusal: the tool will not open it at all.
+Processes the whole model and checks the dashboard's computed keys after threat generation.
 
 Optionally reads one element property back through MTMT's own PropertyMap, so the answer can be
 "the tool sees the value tmforge wrote" rather than only "it opened".
@@ -125,6 +125,18 @@ function Format-DisplayAttribute {
     return [string]$options[$index]
 }
 
+function Get-DashboardThreatCount {
+    param($Threats)
+
+    $keys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($threat in $Threats) {
+        if (-not $keys.Add($threat.Key)) {
+            throw "Duplicate MTMT dashboard key after threat generation: $($threat.Key)"
+        }
+    }
+    return $keys.Count
+}
+
 function Get-EntityProperty {
     <#
     Reads one property off one element as MTMT itself resolves it.
@@ -137,13 +149,9 @@ function Get-EntityProperty {
     Entirely best-effort. This is supporting evidence for the load verdict, never the verdict itself,
     so every failure is reported as a string rather than thrown.
     #>
-    param($Model, $ProcessingModeType, [string]$ElementId, [string]$PropertyName)
+    param($Model, [string]$ElementId, [string]$PropertyName)
 
     try {
-        # GetDrawingSurfaceModels() returns nothing until the model has been processed, and
-        # ConfigureThreatGeneration needs a WPF dispatcher this host does not have.
-        [void]$Model.ProcessModelImmediately([Enum]::Parse($ProcessingModeType, 'FullModel'))
-
         foreach ($surface in $Model.GetDrawingSurfaceModels()) {
             foreach ($collection in @($surface.Borders, $surface.Lines)) {
                 foreach ($entity in $collection.Values) {
@@ -237,6 +245,7 @@ try {
             bytes = $file.Length
             opens = $false
             hasLoadIssues = $null
+            dashboardThreatCount = $null
             loadIssues = @()
             error = $null
             errorStackTrace = $null
@@ -249,14 +258,17 @@ try {
 
             $hasIssues = [bool]$model.ModelLoadHasIssues
             $record.hasLoadIssues = $hasIssues
-            $record.opens = -not $hasIssues
             if ($hasIssues -and $null -ne $model.ModelLoadIssues) {
                 $record.loadIssues = @($model.ModelLoadIssues | ForEach-Object { [string]$_ })
             }
 
-            if (-not [string]::IsNullOrWhiteSpace($ElementId) -and -not [string]::IsNullOrWhiteSpace($PropertyName)) {
-                $record.observedProperty = Get-EntityProperty -Model $model -ProcessingModeType $processingModeType `
-                    -ElementId $ElementId -PropertyName $PropertyName
+            if (-not $hasIssues) {
+                [void]$model.ProcessModelImmediately([Enum]::Parse($processingModeType, 'FullModel'))
+                $record.dashboardThreatCount = Get-DashboardThreatCount -Threats $model.allThreats
+                $record.opens = $true
+                if (-not [string]::IsNullOrWhiteSpace($ElementId) -and -not [string]::IsNullOrWhiteSpace($PropertyName)) {
+                    $record.observedProperty = Get-EntityProperty -Model $model -ElementId $ElementId -PropertyName $PropertyName
+                }
             }
         }
         catch {

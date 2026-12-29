@@ -33,9 +33,9 @@ namespace ThreatModelForge.Analysis
             }
 
             // messages for rules at the file scope do not have a model.
-            string coreText = message!.Model != null ?
-                $"{message!.Model!.Header ?? NullPrintString}: {message!.Text ?? NullPrintString}" :
-                message!.Text ?? NullPrintString;
+            string coreText = message!.Model != null
+                ? $"{message!.Model!.Header ?? NullPrintString}: {message!.Text ?? NullPrintString}"
+                : message!.Text ?? NullPrintString;
             this.WriteCore(message.Severity, message!.Source?.ID ?? NullPrintString, coreText);
         }
 

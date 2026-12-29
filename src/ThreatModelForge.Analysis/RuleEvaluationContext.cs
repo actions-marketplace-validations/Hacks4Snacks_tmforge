@@ -305,9 +305,9 @@ namespace ThreatModelForge.Analysis
                 return metaThreatModelName!;
             }
 
-            return !string.IsNullOrWhiteSpace(this.ModelSourcePath) ?
-                System.IO.Path.GetFileNameWithoutExtension(this.ModelSourcePath) :
-                string.Empty;
+            return !string.IsNullOrWhiteSpace(this.ModelSourcePath)
+                ? System.IO.Path.GetFileNameWithoutExtension(this.ModelSourcePath)
+                : string.Empty;
         }
 
         /// <summary>An invocation-local adjacency index; model topology must remain fixed during evaluation.</summary>

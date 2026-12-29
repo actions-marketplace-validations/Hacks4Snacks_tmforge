@@ -25,9 +25,9 @@ describe('OfflineEngineClient — the honest fallback contract', () => {
     const stencils = await offlineEngine.getStencils();
     const packs = await offlineEngine.getStencilPacks();
 
-    expect(stencils.length).toBeGreaterThan(0);
-    expect(stencils.every((s) => typeof s.id === 'string' && s.id.length > 0)).toBe(true);
-    expect(packs.length).toBeGreaterThan(0);
+    expect(stencils.map(stencil => stencil.id)).toEqual(['process', 'datastore', 'external', 'boundary', 'human-actor']);
+    expect(stencils.every(stencil => stencil.pack === 'generic')).toBe(true);
+    expect(packs).toEqual([{ id: 'generic', name: 'Generic', count: 5 }]);
   });
 
   it('has no rule catalog or property schema without the engine', async () => {
@@ -134,9 +134,35 @@ describe('engine model normalization', () => {
     ]);
   });
 
-  it('restores native canvas labels and ports', () => {
-    const model = toModel({ flows: [{ id: 'flow', source: 'a', target: 'b', labelOffset: { x: 32, y: -20 }, sourceHandle: 'r', targetHandle: 'l' }] });
-    expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, sourceHandle: 'r', targetHandle: 'l' });
+  it.each([0, 0.72, 1])('restores native canvas labels, ports and attachment %s', labelAnchor => {
+    const model = toModel({ flows: [{ id: 'flow', source: 'a', target: 'b', labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' }] });
+    expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' });
+  });
+
+  it('distinguishes a saved Tidy offset from a manual offset on a native sheet', () => {
+    const offset = { x: 0, y: -60 };
+    const model = toModel({ diagrams: [{ id: 'page', flows: [
+      { id: 'tidied', labelOffset: offset, autoLabelOffset: true }, { id: 'manual', labelOffset: offset },
+    ] }] });
+    const [tidied, manual] = model.diagrams![0].flows;
+    expect(tidied).toMatchObject({ labelOffset: offset, autoLabelOffset: true });
+    expect(manual.labelOffset).toEqual(offset);
+    expect(manual).not.toHaveProperty('autoLabelOffset');
+  });
+
+  it('restores ordered native route corners on each page without replacing an omitted route', () => {
+    const flow = { id: 'flow', source: 'a', target: 'b', waypoints: [{ x: 0, y: -28 }, { x: 100, y: 52 }] };
+    const model = toModel({ flows: [flow], diagrams: [{ id: 'page', flows: [flow, { id: 'automatic' }] }] });
+    expect(model.flows[0].waypoints).toEqual(flow.waypoints);
+    expect(model.diagrams![0].flows[0].waypoints).toEqual(flow.waypoints);
+    expect(model.diagrams![0].flows[1]).not.toHaveProperty('waypoints');
+  });
+
+  it.each([{ x: 0, y: 0 }, { x: -23, y: 48 }])('restores a manual route from the engine on each page', bendOffset => {
+    const flow = { id: 'flow', source: 'a', target: 'b', bendOffset, labelAnchor: 0.5 };
+    const model = toModel({ flows: [flow], diagrams: [{ id: 'page', flows: [flow] }] });
+    expect(model.flows[0]).toMatchObject(flow);
+    expect(model.diagrams![0].flows[0]).toMatchObject(flow);
   });
 
   it('preserves imported metadata and threat provenance', () => {
@@ -282,17 +308,20 @@ describe('comparison transports', () => {
   it('uses the same request and result over HTTP and WASM', async () => {
     const baseline = emptyModel();
     const proposed = emptyModel();
-    const compare = vi.fn(() => JSON.stringify(result));
+    const review = { ...result, decisionsAvailable: true, changes: [{ id: 'decision:threat:manual:first', section: 'decisions',
+      kind: 'modified', threatId: 'manual:first', title: 'Review', baselineElementIds: [], proposedElementIds: [],
+      properties: [{ key: 'justification', from: 'Prior', to: 'Revised' }] }] };
+    const compare = vi.fn(() => JSON.stringify(review));
     vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
       expect(request.url).toBe('http://localhost/v1/model/compare');
-      expect(await request.json()).toEqual({ baseline, proposed });
-      return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+      expect(await request.json()).toEqual({ baseline, proposed, includeDecisions: true });
+      return new Response(JSON.stringify(review), { headers: { 'Content-Type': 'application/json' } });
     }));
     const wasm = new WasmEngineClient({ Compare: compare } as unknown as ConstructorParameters<typeof WasmEngineClient>[0]);
 
-    expect(await createHttpEngine('http://localhost').compare(baseline, proposed)).toEqual(result);
-    expect(await wasm.compare(baseline, proposed)).toEqual(result);
-    expect(compare).toHaveBeenCalledWith(JSON.stringify({ baseline, proposed }));
+    expect(await createHttpEngine('http://localhost').compare(baseline, proposed)).toEqual(review);
+    expect(await wasm.compare(baseline, proposed)).toEqual(review);
+    expect(compare).toHaveBeenCalledWith(JSON.stringify({ baseline, proposed, includeDecisions: true }));
   });
 
   it('does not treat missing or failed analysis as an empty successful review', async () => {
@@ -315,6 +344,10 @@ describe('comparison transports', () => {
     const change = { id: 'change', section: 'structure', kind: 'added', title: 'Store', elementKind: 'store', baselineElementIds: [], proposedElementIds: ['store'], properties: [] };
     const payloads = [
       { ...result, changes: [change, change] },
+      { ...result, changes: [{ ...change, section: 'decisions' }] },
+      { ...result, decisionsAvailable: false, changes: [{ ...change, section: 'decisions' }] },
+      { ...result, decisionsAvailable: true, changes: [{ ...change, section: 'decisions', kind: 'resolved' }] },
+      { ...result, changes: [{ ...change, threatId: 123 }] },
       { ...result, changes: [{ ...change, proposedElementIds: [null] }] },
       { ...result, changes: [{ ...change, properties: [{ to: 'value' }] }] },
       { ...result, findingsAvailable: false, unchangedFindings: 0, changes: [{ ...change, section: 'findings', kind: 'resolved' }] },

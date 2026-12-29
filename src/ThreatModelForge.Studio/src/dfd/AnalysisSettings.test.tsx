@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { AnalysisSettings } from './AnalysisSettings';
@@ -90,6 +91,16 @@ describe('AnalysisSettings — which rules will run', () => {
     }
   });
 
+  it('counts each disabled rule once across the full catalog even with active filters', () => {
+    renderSettings({ disabledRuleIds: ['TM1008'], disabledPacks: ['security-properties'] });
+    const summary = screen.getByRole('status');
+    expect(summary).toHaveTextContent('3 rules · 1 enabled · 2 disabled');
+    expect(ruleCheckbox('TM1013')).toHaveAccessibleDescription('Disabled');
+    expect(ruleCheckbox('TM1021')).toHaveAccessibleDescription('Not evaluated');
+    fireEvent.change(screen.getByLabelText('Search rules'), { target: { value: 'TM1008' } });
+    expect(summary).toHaveTextContent('3 rules · 1 enabled · 2 disabled');
+  });
+
   it('reports an individually disabled rule as off, and leaves its siblings alone', () => {
     renderSettings({ disabledRuleIds: ['TM1013'] });
 
@@ -108,7 +119,86 @@ describe('AnalysisSettings — which rules will run', () => {
     expect(ruleCheckbox('TM1021').checked).toBe(true);
   });
 
-  it('toggles a pack when its chip is clicked', () => {
+  it('combines pack, description and ID search with effective status and severity', () => {
+    renderSettings({ disabledRuleIds: ['TM1013'], disabledPacks: ['identity-access'] });
+    const search = screen.getByRole('searchbox', { name: 'Search rules' });
+    const status = screen.getByLabelText('Filter rules by status');
+    fireEvent.change(status, { target: { value: 'disabled' } });
+    expect(screen.queryByText('TM1008')).toBeNull();
+    expect(ruleCheckbox('TM1021')).toBeDisabled();
+    fireEvent.change(search, { target: { value: ' SECURITY properties ' } });
+    expect(screen.queryByText('TM1021')).toBeNull();
+    expect(screen.getByText('1/2 enabled')).toBeVisible();
+    fireEvent.change(search, { target: { value: 'algorithm' } });
+    expect(ruleCheckbox('TM1013')).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('Filter rules by severity'), { target: { value: 'error' } });
+    expect(screen.getByText('No matching rules.')).toBeVisible();
+    fireEvent.change(search, { target: { value: 'tm1008' } });
+    fireEvent.change(status, { target: { value: 'enabled' } });
+    expect(ruleCheckbox('TM1008')).toBeChecked();
+  });
+
+  it('reveals search matches in collapsed packs and restores the catalog after clearing or resetting', () => {
+    const h = renderSettings();
+    const catalog = within(screen.getByRole('group', { name: 'Rule filters' }));
+    const search = catalog.getByLabelText('Search rules');
+    const status = catalog.getByLabelText('Filter rules by status');
+    const severity = catalog.getByLabelText('Filter rules by severity');
+    const pack = () => screen.getByRole('button', { name: /Security properties/ });
+    fireEvent.click(pack());
+    expect(screen.queryByText('TM1008')).toBeNull();
+    fireEvent.change(search, { target: { value: 'TM1008' } });
+    expect(ruleCheckbox('TM1008')).toBeVisible();
+    expect(catalog.getByText('1 of 3 rules')).toBeVisible();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(pack()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.change(search, { target: { value: 'security' } });
+    fireEvent.change(status, { target: { value: 'enabled' } });
+    fireEvent.change(severity, { target: { value: 'warning' } });
+    expect(ruleCheckbox('TM1013')).toBeVisible();
+    fireEvent.change(status, { target: { value: 'disabled' } });
+    expect(catalog.getByText('0 of 3 rules')).toBeVisible();
+    fireEvent.click(catalog.getByRole('button', { name: 'Reset filters' }));
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('');
+    expect(status).toHaveValue('all');
+    expect(severity).toHaveValue('all');
+    expect(pack()).toHaveAttribute('aria-expanded', 'false');
+    expect(ruleCheckbox('TM1021')).toBeVisible();
+    expect(h.onTogglePack).not.toHaveBeenCalled();
+    expect(h.onToggleRule).not.toHaveBeenCalled();
+  });
+
+  it('collapses a pack without toggling any rules or losing its enabled count', () => {
+    const h = renderSettings({ disabledPacks: ['identity-access'] });
+    const group = screen.getByRole('button', { name: /Identity & access.*0\/1 enabled/ });
+    fireEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('TM1021')).toBeNull();
+    expect(h.onTogglePack).not.toHaveBeenCalled();
+    fireEvent.click(group);
+    expect(ruleCheckbox('TM1021')).toBeDisabled();
+  });
+
+  it('keeps focus on the next or previous available checkbox and falls back to search', () => {
+    const h = handlers();
+    function Settings() {
+      const [disabled, setDisabled] = useState<string[]>([]);
+      return <AnalysisSettings rules={RULES} packs={PACKS} disabledPacks={[]} disabledRuleIds={disabled}
+        ruleBundle={EMPTY_BUNDLE} expectedPacks={[]} {...h} onToggleRule={id => setDisabled([...disabled, id])} />;
+    }
+    render(<Settings />);
+    fireEvent.change(screen.getByLabelText('Filter rules by status'), { target: { value: 'enabled' } });
+    ruleCheckbox('TM1013').focus();
+    fireEvent.click(ruleCheckbox('TM1013'));
+    expect(ruleCheckbox('TM1021')).toHaveFocus();
+    fireEvent.click(ruleCheckbox('TM1021'));
+    expect(ruleCheckbox('TM1008')).toHaveFocus();
+    fireEvent.click(ruleCheckbox('TM1008'));
+    expect(screen.getByLabelText('Search rules')).toHaveFocus();
+  });
+
+  it('toggles a pack when its checkbox is clicked', () => {
     const h = renderSettings();
 
     fireEvent.click(screen.getByTitle('Disable the Security properties rule pack'));
@@ -125,26 +215,24 @@ describe('AnalysisSettings — which rules will run', () => {
   it('toggles a rule when its row is clicked', () => {
     const h = renderSettings();
 
-    fireEvent.click(ruleRow('TM1008'));
+    fireEvent.click(within(ruleRow('TM1008')).getByText(/A flow crosses/));
     expect(h.onToggleRule).toHaveBeenCalledWith('TM1008');
   });
 
   it('ignores clicks on a rule whose pack is off, so the row cannot be toggled invisibly', () => {
     const h = renderSettings({ disabledPacks: ['security-properties'] });
 
-    fireEvent.click(ruleRow('TM1008'));
+    fireEvent.click(screen.getByText('TM1008'));
 
     expect(h.onToggleRule).not.toHaveBeenCalled();
-    // And it is out of the tab order, so it cannot be reached by keyboard either.
-    expect(ruleRow('TM1008')).toHaveAttribute('tabindex', '-1');
+    expect(ruleCheckbox('TM1008')).toBeDisabled();
   });
 
-  it('toggles a rule from the keyboard', () => {
+  it('supports Enter in addition to the native checkbox action', () => {
     const h = renderSettings();
-    const row = ruleRow('TM1013');
-
-    fireEvent.keyDown(row, { key: 'Enter' });
-    fireEvent.keyDown(row, { key: ' ' });
+    const checkbox = screen.getByRole('checkbox', { name: 'Rule TM1013' });
+    fireEvent.keyDown(checkbox, { key: 'Enter' });
+    fireEvent.click(checkbox);
 
     expect(h.onToggleRule).toHaveBeenCalledTimes(2);
     expect(h.onToggleRule).toHaveBeenCalledWith('TM1013');
@@ -153,7 +241,7 @@ describe('AnalysisSettings — which rules will run', () => {
   it('ignores other keys on a rule row', () => {
     const h = renderSettings();
 
-    fireEvent.keyDown(ruleRow('TM1013'), { key: 'a' });
+    fireEvent.keyDown(ruleCheckbox('TM1013'), { key: 'a' });
 
     expect(h.onToggleRule).not.toHaveBeenCalled();
   });
@@ -161,8 +249,6 @@ describe('AnalysisSettings — which rules will run', () => {
 
 describe('AnalysisSettings — rule help', () => {
   it('opens the help panel without also toggling the rule', () => {
-    // The help button sits inside the clickable row, so this is the interaction most likely to
-    // silently start disabling a rule every time someone asks what it checks.
     const h = renderSettings();
 
     fireEvent.click(within(ruleRow('TM1008')).getByTitle('What does this rule check?'));

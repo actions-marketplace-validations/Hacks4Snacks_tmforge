@@ -134,6 +134,29 @@ namespace ThreatModelForge.Api.Tests
             CollectionAssert.AreEqual(original, EngineService.SaveTm7(original, WithNotes(baseline, null)));
         }
 
+        /// <summary>Editing a flow explanation in a native model changes neither its endpoints nor built-in analysis.</summary>
+        [TestMethod]
+        public void NativeReviewContextCanBeEditedAndClearedWithoutChangingFindings()
+        {
+            byte[] original = EngineService.Convert(ConnectedModel(), "tm7");
+            TmForgeModelDto baseline = EngineService.ReadModel(original, "tm7");
+            TmForgeFlowDto flow = baseline.Flows!.Single();
+            const string context = "Intent: record the order.\nUnknown: acknowledgement policy.";
+            AuthoringResultDto edit = AuthoringService.Set(baseline, new SetRequest { Id = flow.Id, Properties = new[] { "ReviewContext=" + context } });
+            Assert.IsTrue(edit.Success, edit.Error);
+            byte[] saved = EngineService.SaveTm7(original, edit.Model!);
+            TmForgeModelDto reopened = EngineService.ReadModel(saved, "tm7");
+            TmForgeFlowDto restored = reopened.Flows!.Single();
+            Assert.AreEqual((flow.Id, flow.Source, flow.Target), (restored.Id, restored.Source, restored.Target));
+            Assert.AreEqual(context, restored.Properties["ReviewContext"]);
+            AnalysisResultDto before = EngineService.RunAnalysis(baseline, null);
+            Assert.IsTrue(before.Findings.Count > 0);
+            Assert.AreEqual(JsonSerializer.Serialize(before), JsonSerializer.Serialize(EngineService.RunAnalysis(reopened, null)));
+            CollectionAssert.AreEqual(saved, EngineService.SaveTm7(saved, reopened));
+            byte[] cleared = EngineService.SaveTm7(original, baseline, null, saved);
+            Assert.IsFalse(EngineService.ReadModel(cleared, "tm7").Flows!.Single().Properties.ContainsKey("ReviewContext"));
+        }
+
         /// <summary>Older Studio state without notes still exposes the authoritative native collection.</summary>
         [TestMethod]
         public void ModelNotesSurviveOlderStudioState()
@@ -258,6 +281,34 @@ namespace ThreatModelForge.Api.Tests
             byte[] saved = EngineService.SaveTm7(original, model);
 
             CollectionAssert.AreEqual(original, saved);
+        }
+
+        /// <summary>Upgrading a legacy threat key during a native edit preserves opaque XML on that same entry.</summary>
+        [TestMethod]
+        public void SaveTm7PreservesLegacyThreatWhenItsWireKeyChanges()
+        {
+            XDocument document = XDocument.Parse(Encoding.UTF8.GetString(EngineService.Convert(ConnectedModel(), "tm7")));
+            XElement entry = document.Root!.Elements().Single(child => child.Name.LocalName == "ThreatInstances").Elements().First();
+            XNamespace arrays = entry.Name.Namespace;
+            XNamespace knowledge = "http://schemas.datacontract.org/2004/07/ThreatModeling.KnowledgeBase";
+            XElement value = entry.Elements(arrays + "Value").Single();
+            XElement marker = value.Elements(knowledge + "Properties").Single().Elements().Single(property => property.Element(arrays + "Key")?.Value == Threat.RegisterIdProperty);
+            string id = marker.Elements(arrays + "Value").Single().Value;
+            marker.Remove();
+            entry.Elements(arrays + "Key").Single().Value = id;
+            value.Elements(knowledge + "InteractionKey").Single().Value = id;
+            XName extension = XNamespace.Get("urn:tmforge:test") + "ReviewEvidence";
+            value.Add(new XElement(extension, "keep"));
+            byte[] original = Encoding.UTF8.GetBytes(document.ToString());
+            TmForgeModelDto baseline = EngineService.ReadModel(original, "tm7");
+            byte[] saved = EngineService.SaveTm7(original, WithNotes(baseline, new[] { new Note { Id = 1, Message = "Reviewed" } }));
+
+            XElement upgraded = XDocument.Parse(Encoding.UTF8.GetString(saved)).Descendants(extension).Single().Parent!;
+            Assert.AreEqual("keep", upgraded.Element(extension)?.Value);
+            using MemoryStream input = new MemoryStream(saved);
+            Threat threat = ThreatModel.Load(input).AllThreatsDictionary[id];
+            Assert.AreEqual(threat.TypeId + threat.SourceGuid + threat.FlowGuid + threat.TargetGuid, upgraded.Parent!.Element(arrays + "Key")?.Value);
+            Assert.AreEqual($"{threat.SourceGuid}:{threat.FlowGuid}:{threat.TargetGuid}", upgraded.Element(knowledge + "InteractionKey")?.Value);
         }
 
         /// <summary>A single rename changes only the corresponding name value in the retained document.</summary>
@@ -612,6 +663,37 @@ namespace ThreatModelForge.Api.Tests
             Assert.AreEqual("Web App", verified.Elements![0].Name);
         }
 
+        /// <summary>A Tidy placement survives native save and can become manual without changing its coordinates.</summary>
+        [TestMethod]
+        public void SaveTm7RetainsTidyLabelPlacementAndManualOverride()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(bool automatic) => new TmForgeModelDto
+            {
+                Elements = seed.Elements,
+                Flows = new[]
+                {
+                    new TmForgeFlowDto
+                    {
+                        Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties,
+                        LabelOffset = new TmForgePointDto { X = 0, Y = -60 }, AutoLabelOffset = automatic,
+                    },
+                },
+            };
+
+            byte[] bytes = EngineService.ExportTm7(seed);
+            foreach (bool automatic in new[] { true, false })
+            {
+                bytes = EngineService.SaveTm7(bytes, At(automatic));
+                TmForgeModelDto reopened = EngineService.ReadModel(bytes, "tm7");
+                TmForgeFlowDto restored = reopened.Flows!.Single();
+                Assert.AreEqual((0, -60), (restored.LabelOffset!.X, restored.LabelOffset.Y));
+                Assert.AreEqual(automatic, restored.AutoLabelOffset);
+                CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, reopened));
+            }
+        }
+
         /// <summary>New TM7 exports retain their first canvas layout before a native save has occurred.</summary>
         [TestMethod]
         public void SaveTm7ExportRetainsInitialStudioLayout()
@@ -638,6 +720,119 @@ namespace ThreatModelForge.Api.Tests
             Assert.AreEqual("r", restored.Flows[0].SourceHandle);
             Assert.AreEqual("TM1000", restored.Analysis!.DisabledRuleIds![0]);
             CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, restored));
+        }
+
+        /// <summary>Explicit bends round-trip via the shared engine without altering flow identity or rule properties.</summary>
+        [TestMethod]
+        public void ManualBendRoundTripsInCanonicalFormat()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto source = seed.Flows!.Single();
+            foreach (TmForgePointDto? offset in new[] { null, new TmForgePointDto(), new TmForgePointDto { X = 24, Y = -31 } })
+            {
+                TmForgeModelDto model = new TmForgeModelDto
+                {
+                    Elements = seed.Elements, Flows = new[] { new TmForgeFlowDto { Id = source.Id, Source = source.Source, Target = source.Target, Name = source.Name, Properties = source.Properties, BendOffset = offset } },
+                };
+                TmForgeFlowDto restored = EngineService.ReadModel(EngineService.Convert(model, "tmforge-json"), "tmforge-json").Flows!.Single();
+                Assert.AreEqual((offset?.X, offset?.Y), (restored.BendOffset?.X, restored.BendOffset?.Y));
+                Assert.AreEqual(source.Name, restored.Name);
+                Assert.AreEqual(source.Properties["Protocol"], restored.Properties["Protocol"]);
+            }
+        }
+
+        /// <summary>Waypoints preserve one logical flow through canonical and native export, edit, reopen, and reset.</summary>
+        [TestMethod]
+        public void WaypointsRoundTripWithoutSplittingNativeFlows()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(params TmForgePointDto[] points) => new TmForgeModelDto
+            {
+                Elements = seed.Elements,
+                Flows = new[] { new TmForgeFlowDto { Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties, Waypoints = points.Length == 0 ? null : points } },
+            };
+
+            TmForgeModelDto routed = At(new TmForgePointDto { X = 24, Y = -30 }, new TmForgePointDto { X = 270, Y = 40 });
+            foreach (string format in new[] { "tmforge-json", "tm7" })
+            {
+                byte[] bytes = EngineService.Convert(routed, format);
+                TmForgeFlowDto restored = EngineService.ReadModel(bytes, format).Flows!.Single();
+                CollectionAssert.AreEqual(new[] { (24, -30), (270, 40) }, restored.Waypoints!.Select(point => (point.X, point.Y)).ToArray());
+                Assert.AreEqual(flow.Name, restored.Name);
+                Assert.AreEqual(flow.Properties["Protocol"], restored.Properties["Protocol"]);
+                if (format == "tm7")
+                {
+                    using MemoryStream input = new MemoryStream(bytes);
+                    Assert.AreEqual(1, ThreatModel.Load(input).DrawingSurfaceList.Single().Lines.Values.OfType<Connector>().Count());
+                    Assert.AreEqual((flow.Id, flow.Source, flow.Target), (restored.Id, restored.Source, restored.Target));
+                    byte[] moved = EngineService.SaveTm7(bytes, At(new TmForgePointDto { X = 90, Y = -18 }));
+                    TmForgeModelDto reopened = EngineService.ReadModel(moved, format);
+                    Assert.AreEqual(90, reopened.Flows!.Single().Waypoints!.Single().X);
+                    CollectionAssert.AreEqual(moved, EngineService.SaveTm7(moved, reopened));
+                    Assert.IsNull(EngineService.ReadModel(EngineService.SaveTm7(moved, At()), format).Flows!.Single().Waypoints);
+                }
+            }
+        }
+
+        /// <summary>A drag changes the native handle, while no-op saves preserve geometry and explicit straightness.</summary>
+        [TestMethod]
+        public void ManualBendUpdatesNativeHandleAndResets()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(TmForgePointDto? bend) => new TmForgeModelDto
+            {
+                Elements = seed.Elements, Flows = new[] { new TmForgeFlowDto { Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties, BendOffset = bend } },
+            };
+            using MemoryStream automaticBytes = new MemoryStream(EngineService.ExportTm7(At(null)));
+            Connector automatic = ThreatModel.Load(automaticBytes).DrawingSurfaceList.Single().Lines.Values.OfType<Connector>().Single();
+            int autoX = automatic.HandleX - ((automatic.SourceX + automatic.TargetX) / 2);
+            int autoY = automatic.HandleY - ((automatic.SourceY + automatic.TargetY) / 2);
+            byte[] bytes = EngineService.ExportTm7(At(new TmForgePointDto { X = 24, Y = -31 }));
+            Assert.Throws<InvalidDataException>(() => EngineService.ExportTm7(At(new TmForgePointDto { Y = 2400 })));
+            foreach (TmForgePointDto? bend in new[] { new TmForgePointDto { X = 24, Y = -31 }, new TmForgePointDto { X = -17, Y = 53 }, new TmForgePointDto(), null })
+            {
+                bytes = EngineService.SaveTm7(bytes, At(bend));
+                using MemoryStream input = new MemoryStream(bytes);
+                Connector native = ThreatModel.Load(input).DrawingSurfaceList.Single().Lines.Values.OfType<Connector>().Single();
+                Assert.AreEqual(
+                    (bend?.X * 2 ?? autoX, bend?.Y * 2 ?? autoY),
+                    (native.HandleX - ((native.SourceX + native.TargetX) / 2), native.HandleY - ((native.SourceY + native.TargetY) / 2)),
+                    bend == null ? "automatic routing" : $"manual bend ({bend.X},{bend.Y})");
+                TmForgeModelDto reopened = EngineService.ReadModel(bytes, "tm7");
+                TmForgeFlowDto restored = reopened.Flows!.Single();
+                Assert.AreEqual((bend?.X, bend?.Y), (restored.BendOffset?.X, restored.BendOffset?.Y));
+                Assert.AreEqual((flow.Id, flow.Source, flow.Target), (restored.Id, restored.Source, restored.Target));
+                CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, reopened));
+            }
+        }
+
+        /// <summary>An attachment alone is sufficient to persist Studio state, change it, and reset it.</summary>
+        [TestMethod]
+        public void SaveTm7RetainsAndResetsIndependentLabelAnchor()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(double? anchor) => new TmForgeModelDto
+            {
+                Schema = seed.Schema, Version = seed.Version, Elements = seed.Elements,
+                Flows = new[] { new TmForgeFlowDto { Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties, LabelAnchor = anchor } },
+            };
+
+            byte[] initial = EngineService.Convert(At(0), "tm7");
+            Assert.AreEqual(0.0, EngineService.ReadModel(initial, "tm7").Flows!.Single().LabelAnchor);
+            byte[] moved = EngineService.SaveTm7(initial, At(0.8125));
+            TmForgeFlowDto restored = EngineService.ReadModel(moved, "tm7").Flows!.Single();
+            Assert.AreEqual(0.8125, restored.LabelAnchor);
+            Assert.IsNull(restored.LabelOffset);
+            Assert.AreEqual(flow.Id, restored.Id);
+            Assert.AreEqual(flow.Source, restored.Source);
+            Assert.AreEqual(flow.Target, restored.Target);
+            byte[] reset = EngineService.SaveTm7(moved, At(null));
+            TmForgeModelDto reopened = EngineService.ReadModel(reset, "tm7");
+            Assert.IsNull(reopened.Flows!.Single().LabelAnchor);
+            CollectionAssert.AreEqual(reset, EngineService.SaveTm7(reset, reopened));
         }
 
         /// <summary>Native input is bounded and never resolves XML DTDs or accepts malformed XML.</summary>

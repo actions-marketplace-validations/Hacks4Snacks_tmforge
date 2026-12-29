@@ -2,7 +2,9 @@ namespace ThreatModelForge.Model.Abstracts
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Runtime.Serialization;
+    using ThreatModelForge.KnowledgeBase;
 
     /// <summary>
     /// Base type for every node stored on a drawing surface. The data-contract layout mirrors the
@@ -12,6 +14,9 @@ namespace ThreatModelForge.Model.Abstracts
     [DataContract(Namespace = "http://schemas.datacontract.org/2004/07/ThreatModeling.Model.Abstracts")]
     public abstract class Entity
     {
+        /// <summary>The native custom text property used for an object's reviewer-facing narrative.</summary>
+        public const string ReviewContextPropertyName = "ReviewContext";
+
         private List<object>? properties;
 
         /// <summary>
@@ -40,5 +45,17 @@ namespace ThreatModelForge.Model.Abstracts
         /// </summary>
         [DataMember]
         public IList<object> Properties => this.properties ??= new List<object>();
+
+        /// <summary>Reads optional reviewer prose without changing the model or interpreting it as a control.</summary>
+        /// <returns>The authored text, or null when no nonblank explanation is recorded.</returns>
+        public string? GetReviewContext()
+        {
+            const string prefix = ReviewContextPropertyName + ":";
+            string? encoded = this.Properties.OfType<CustomStringDisplayAttribute>()
+                .Select(attribute => attribute.Value as string)
+                .LastOrDefault(value => value != null && value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            string? value = encoded?.Substring(prefix.Length);
+            return string.IsNullOrWhiteSpace(value) ? null : value;
+        }
     }
 }

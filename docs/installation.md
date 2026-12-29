@@ -1,24 +1,21 @@
 # Installation
 
-Threat Model Forge ships through several channels. Pick the one that fits your environment.
-
-> **Nothing to install?** Try the live browser demo at
-> **[hacks4snacks.github.io/tmforge](https://hacks4snacks.github.io/tmforge/)**: the full engine
-> runs client-side via WebAssembly, with no CLI or Docker installation. The browser downloads the app and runtime.
+To draw or review a model without installing software, [open Studio in your browser](https://hacks4snacks.github.io/tmforge/).
+For local editing, automation, or hosting, choose an option below.
 
 | Channel | Runtime needed on host? | Best for |
 | --- | --- | --- |
 | [Prebuilt binaries](#prebuilt-binaries) | No (self-contained) | Laptops, CI runners, agents |
 | [Container: CLI](#container-cli) | Docker only | CI, reproducible shells |
 | [Container: API + Studio](#container-api--studio) | Docker only | Hosting the browser app |
-| [VS Code extension](../src/ThreatModelForge.Vscode/README.md) | Desktop VS Code 1.103+ | Editing native and JSON models alongside code |
+| [VS Code extension](../src/ThreatModelForge.Vscode/README.md) | Desktop VS Code 1.138+ | Editing native and JSON models alongside code |
 | [.NET global tool](#net-global-tool) | .NET SDK/runtime | .NET developers |
-| [From source](#from-source) | .NET SDK 10.0.301; Node.js 22.12+ for Studio | Contributors |
+| [From source](#from-source) | .NET SDK 10.0.403; [supported Node.js LTS](#from-source) for Studio | Contributors |
 
 ## Prebuilt binaries
 
-**Self-contained, single-file** `tmforge` binaries (**no .NET runtime required on the host**)
-are attached to each GitHub Release for six platforms:
+Choose a version from [GitHub Releases](https://github.com/Hacks4Snacks/tmforge/releases/latest).
+Download its archive for your platform and `checksums.txt`. You do not need a .NET runtime.
 
 | OS | x64 | arm64 |
 | --- | --- | --- |
@@ -30,7 +27,7 @@ are attached to each GitHub Release for six platforms:
 
 ```bash
 # Select a released version and the RID for your platform.
-version=0.12.0
+version=0.14.4
 rid=linux-x64                     # use osx-arm64 or osx-x64 on macOS
 archive="tmforge-${version}-${rid}.tar.gz"
 base="https://github.com/hacks4snacks/tmforge/releases/download/v${version}"
@@ -50,7 +47,7 @@ After verifying the download, move the binary to a directory on your `PATH`, suc
 ### Windows (PowerShell)
 
 ```powershell
-$version = "0.12.0"
+$version = "0.14.4"
 $rid = "win-x64"                 # use win-arm64 on Windows ARM64
 $archive = "tmforge-$version-$rid.zip"
 $base = "https://github.com/hacks4snacks/tmforge/releases/download/v$version"
@@ -86,13 +83,8 @@ also attach the extension VSIX, whose hash is included in `checksums.txt`.
 
 - **Linux** binaries target a **glibc** baseline, not musl/Alpine. On Alpine, use the
   [container image](#container-cli) instead.
-- **macOS** binaries are **not code-signed or notarized**. If Gatekeeper blocks a downloaded binary,
-  verify its source and checksum first, then follow your organization's approval process. For a
-  trusted binary where removing quarantine is explicitly permitted, the exception is per file:
-
-  ```bash
-  xattr -d com.apple.quarantine ./tmforge
-  ```
+- **macOS** binaries are **not code-signed or notarized**. If Gatekeeper blocks the binary,
+  verify the source and checksum and follow your organization's approval process. Do not disable Gatekeeper.
 
 ## Container: CLI
 
@@ -109,9 +101,8 @@ docker build -f build/Dockerfile -t tmforge-cli .
 docker run --rm -v "$PWD:/work" tmforge-cli analyze model.tm7
 ```
 
-The working directory is mounted at `/work`, so paths in your commands are relative to it.
-The image entrypoint is `tmforge`; pass its subcommand directly. Published tags include `latest`,
-the release version (e.g. `0.12.0`), `0.12`, and `edge`.
+Paths are relative to `/work`, the mounted directory. Pass the CLI subcommand directly after the
+image name. Pin a release tag in CI rather than using `latest` or `edge`.
 
 ## Container: API + Studio
 
@@ -143,12 +134,10 @@ dotnet tool install --global --add-source ./nupkg ThreatModelForge.Cli.PreReleas
 tmforge --version
 ```
 
-This path needs .NET present on the host (that's the trade-off vs. the self-contained binaries).
-
 ## From source
 
-Requires the .NET SDK pinned in [`global.json`](../global.json) (10.0.301), plus Node.js 22.12+ and
-npm for the default build, which includes Studio.
+Requires the .NET SDK pinned in [`global.json`](../global.json) (10.0.403), plus npm and a supported
+Node.js LTS release: 22.22.2+ on 22.x, 24.15.0+ on 24.x, or 26.x. The default build includes Studio.
 
 ```bash
 git clone https://github.com/Hacks4Snacks/tmforge.git
@@ -163,9 +152,9 @@ dotnet run --project src/ThreatModelForge.Cli -- --version
 dotnet run --project src/ThreatModelForge.Api -- --urls http://localhost:5205
 ```
 
-Building `dirs.proj` builds the API **and** the Studio SPA into one hosted artifact. For .NET-only
-iteration, pass `-p:BuildStudio=false`; the WASM engine and VSIX have separate opt-in builds. To work on
-Studio with hot reload, see the [Studio guide](studio-guide.md#local-development).
+For a .NET-only build, pass `-p:BuildStudio=false`. For hot reload or the extension build, see
+[Studio development](../src/ThreatModelForge.Studio/README.md#run) or
+[VS Code extension development](../src/README.md#vs-code-extension-development).
 
 ## Next steps
 

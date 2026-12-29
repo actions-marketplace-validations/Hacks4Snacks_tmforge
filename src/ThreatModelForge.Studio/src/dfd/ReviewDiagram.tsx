@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow } from '@xyflow/react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStore } from '@xyflow/react';
 import { DfdReadOnlyContext } from './editorContext';
 import { ShapeNode } from './nodes/ShapeNode';
 import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
-import { FlowEdge } from './edges/FlowEdge';
+import { FlowEdge, FlowLanesContext, FlowRecordingContext } from './edges/FlowEdge';
 import type { ModelReviewChange } from './engineClient';
-import type { PageGraph } from './mapping';
+import { flowLaneOffsets, type PageGraph } from './mapping';
+import { buildOutline, styleBoundaries } from './outline';
+import { TraceContext, WalkthroughBar, traceRoute, type useWalkthrough } from './Walkthrough';
 import type { DfdEdge, DfdNode } from './types';
 
 const nodeTypes = { process: ShapeNode, datastore: ShapeNode, external: ShapeNode, boundary: TrustBoundaryNode };
@@ -17,26 +19,35 @@ export function reviewPageId(pages: PageGraph[], pageId: string | undefined, ids
     ?? (pages.length === 1 && pageId ? pages[0].id : undefined);
 }
 
-function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: PageGraph; ids: string[]; theme: 'light' | 'dark' }) {
+export function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: PageGraph; ids: string[]; theme: 'light' | 'dark' }) {
   const { fitView } = useReactFlow<DfdNode, DfdEdge>();
   const ready = useNodesInitialized();
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
   const focusKey = ids.join('\0');
   useEffect(() => {
-    if (ready) {
+    if (ready && width && height) {
       const targets = page.nodes.filter((node) => ids.includes(node.id));
       void fitView({ nodes: targets.length ? targets : undefined, padding: 0.3, maxZoom: 1.2 });
     }
-  }, [page, focusKey, ready, fitView]);
+  }, [page, focusKey, ready, width, height, fitView]);
 
-  const highlighted = new Set(ids);
+  const walking = Boolean(useContext(TraceContext));
+  const recording = useContext(FlowRecordingContext);
+  const highlighted = new Set(walking ? [] : ids);
+  const nodes = useMemo(() => styleBoundaries(page.nodes.map(node => ({ ...node, selected: highlighted.has(node.id),
+    className: recording?.destination === node.id ? 'record-destination' : highlighted.has(node.id) ? 'review-highlight' : '' })),
+    buildOutline(page.nodes, []).groups), [page, walking, focusKey, recording?.destination]);
   return (
     <DfdReadOnlyContext.Provider value={true}>
+      <FlowLanesContext.Provider value={flowLaneOffsets(page.edges)}>
       <ReactFlow<DfdNode, DfdEdge>
         id={canvasId}
-        nodes={page.nodes.map((node) => ({ ...node, selected: highlighted.has(node.id), className: highlighted.has(node.id) ? 'review-highlight' : '' }))}
+        nodes={nodes}
         edges={page.edges.map((edge) => ({ ...edge, selected: highlighted.has(edge.id), className: highlighted.has(edge.id) ? 'review-highlight' : '' }))}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onEdgeClick={recording && ((_, edge) => { if (recording.choices.has(edge.id)) recording.add(edge.id); })}
         nodesDraggable={false}
         nodesConnectable={false}
         nodesFocusable={false}
@@ -58,8 +69,25 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
         <Background gap={16} color="var(--dots)" />
         <Controls showInteractive={false} />
       </ReactFlow>
+      </FlowLanesContext.Provider>
     </DfdReadOnlyContext.Provider>
   );
+}
+
+export function CheckoutWalkthrough({ player, page, theme, onClose }: {
+  player: ReturnType<typeof useWalkthrough>; page: PageGraph; theme: 'light' | 'dark'; onClose: () => void;
+}) {
+  const outline = useMemo(() => buildOutline(page.nodes, page.edges), [page]);
+  const flow = outline.flows.find(item => item.id === player.current.id);
+  const ids = player.follow ? [player.current.source, player.current.target] : [...player.endpoints];
+  return <div className="canvas checkout-walkthrough" data-walking="true">
+    <div className="review-canvas canvas-flow">
+      <TraceContext.Provider value={traceRoute(player, flow)}>
+        <ReactFlowProvider><ReviewCanvas canvasId="tmforge-checkout" page={page} ids={ids} theme={theme} /></ReactFlowProvider>
+      </TraceContext.Provider>
+    </div>
+    {flow && <WalkthroughBar player={player} flow={flow} onClose={onClose} />}
+  </div>;
 }
 
 interface ReviewDiagramProps {
@@ -81,7 +109,9 @@ export function ReviewDiagram({ side, pages, selection, theme }: ReviewDiagramPr
   }, [pages, selection, side]);
   const page = pages.find((candidate) => candidate.id === pageId) ?? pages[0];
   const label = side === 'baseline' ? 'Baseline' : 'Proposed';
-  const absent = selection && !targetPageId && ids.length === 0;
+  const absent = selection?.section === 'decisions'
+    ? selection.kind === (side === 'baseline' ? 'added' : 'removed')
+    : selection && !targetPageId && ids.length === 0;
   return (
     <section className={`review-diagram review-${selection?.kind ?? 'modified'}`} aria-label={`${label} diagram`}>
       <header className="review-diagram-head">
@@ -93,7 +123,7 @@ export function ReviewDiagram({ side, pages, selection, theme }: ReviewDiagramPr
       <div className="review-canvas">
         {page && <ReactFlowProvider key={page.id}><ReviewCanvas canvasId={`tmforge-review-${side}`} page={page} ids={ids} theme={theme} /></ReactFlowProvider>}
         {page?.nodes.length === 0 && <span className="review-canvas-note">Empty page</span>}
-        {absent && <span className="review-side-note">{selection.section === 'findings' ? 'Finding not present' : 'Not present'} in {side}</span>}
+        {absent && <span className="review-side-note">{selection?.section === 'findings' ? 'Finding not present' : selection?.section === 'decisions' ? 'Record not present' : 'Not present'} in {side}</span>}
       </div>
     </section>
   );

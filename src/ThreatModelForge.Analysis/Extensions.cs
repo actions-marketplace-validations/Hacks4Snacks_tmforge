@@ -228,9 +228,7 @@ namespace ThreatModelForge.Analysis
             bool containsSource = boundary.Contains(connector.SourceX, connector.SourceY);
             bool containsTarget = boundary.Contains(connector.TargetX, connector.TargetY);
 
-            return containsSource ?
-                !containsTarget :
-                containsTarget;
+            return containsSource ? !containsTarget : containsTarget;
         }
 
         /// <summary>

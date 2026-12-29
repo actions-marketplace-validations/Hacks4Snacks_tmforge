@@ -13,6 +13,10 @@ For every `.tm7` in a directory, it constructs MTMT's own `ObjectModel(StorageFi
 raises the "coordinates are corrupted" dialog. A model whose construction throws is a hard refusal:
 the tool will not open it at all.
 
+After loading, it processes the full model and indexes `allThreats` by `Threat.Key`, as the dashboard
+does. A clean deserialization alone does not detect duplicate keys introduced during regeneration.
+`dashboardThreatCount` is the number of unique post-generation keys on success.
+
 Given `-ElementId` and `-PropertyName` it also reads one property back through MTMT's `PropertyMap`,
 which answers the stronger question: does the tool see the value tmforge wrote?
 

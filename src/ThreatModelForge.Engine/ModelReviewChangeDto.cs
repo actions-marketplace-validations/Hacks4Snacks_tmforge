@@ -2,6 +2,7 @@ namespace ThreatModelForge.Engine
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
     using ThreatModelForge.Editing;
 
     /// <summary>A review change with navigation targets on both original model snapshots.</summary>
@@ -10,8 +11,12 @@ namespace ThreatModelForge.Engine
         /// <summary>Gets the stable review-row identity.</summary>
         public string Id { get; init; } = string.Empty;
 
-        /// <summary>Gets the section: structure, crossings or findings.</summary>
+        /// <summary>Gets the section: structure, crossings, findings or opt-in decisions.</summary>
         public string Section { get; init; } = "structure";
+
+        /// <summary>Gets the register identity shared by a decision and its finding.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ThreatId { get; init; }
 
         /// <summary>Gets the change kind, such as added, removed, modified or introduced.</summary>
         public string Kind { get; init; } = string.Empty;

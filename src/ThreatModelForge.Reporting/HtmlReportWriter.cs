@@ -117,6 +117,7 @@ namespace ThreatModelForge.Reporting
             + " .context-item dt { margin-bottom: 0.25rem; color: var(--cp-text-muted); font-size: 0.75rem; font-weight: 700;"
             + " letter-spacing: 0; text-transform: uppercase; }"
             + " .context-item dd { margin: 0; white-space: pre-wrap; }"
+            + " .object-context { margin-bottom: 1.25rem; overflow-wrap: anywhere; }"
             + " .notes-list { margin: 0; padding-left: 1.25rem; }"
             + " .notes-list li { margin-bottom: 0.5rem; padding-left: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }"
             + " .count-pill, .badge { display: inline-flex; align-items: center; border: 1px solid var(--cp-border);"
@@ -456,8 +457,39 @@ namespace ThreatModelForge.Reporting
                     new XElement("div", new XAttribute("class", "diagram-canvas"), renderer.Render(diagram)),
                     new XElement("figcaption", caption)));
 
-            section.Add(BuildThreatList(threats, BuildEntityNames(diagram), stale));
+            IReadOnlyDictionary<Guid, string> names = BuildEntityNames(diagram);
+            section.Add(BuildReviewContext(diagram, names));
+            section.Add(BuildThreatList(threats, names, stale));
             return section;
+        }
+
+        private static XElement? BuildReviewContext(DrawingSurfaceModel diagram, IReadOnlyDictionary<Guid, string> names)
+        {
+            XElement list = new XElement("dl", new XAttribute("class", "context-grid"));
+            foreach (Entity entity in diagram.Borders.Values.Concat(diagram.Lines.Values).OfType<Entity>())
+            {
+                string? context = entity.GetReviewContext();
+                if (context == null)
+                {
+                    continue;
+                }
+
+                string label = EntityName(entity.Guid, names);
+                if (entity is Connector flow)
+                {
+                    label += ": " + FirstNonEmpty(EntityName(flow.SourceGuid, names), "Unresolved source") + " -> " +
+                        FirstNonEmpty(EntityName(flow.TargetGuid, names), "Unresolved target");
+                }
+
+                list.Add(new XElement(
+                    "div",
+                    new XAttribute("class", "context-item"),
+                    new XAttribute("id", "context-" + entity.Guid.ToString("N")),
+                    new XElement("dt", label),
+                    new XElement("dd", context)));
+            }
+
+            return list.HasElements ? new XElement("section", new XAttribute("class", "object-context"), new XElement("h3", "Review context"), list) : null;
         }
 
         private static XElement BuildUnscopedThreatSection(IReadOnlyList<Threat> threats, HashSet<string> stale)

@@ -75,26 +75,59 @@ tmf threats <model.tm7> --json
 tmf list threats <model.tm7> --json
 ```
 
-For every material object and flow, use `show` to inspect encoded security properties. Names containing words such as
-"secure", "authenticated", "encrypted", or a protocol name are labels, not proof that the corresponding property is
-set.
+Use [bulk property readback](#bulk-property-readback) for every material object and flow. Names containing words
+such as "secure", "authenticated", "encrypted", or a protocol name are labels, not proof of the property.
 
 Record the model title, page names, boundary/element/flow counts, stable IDs, generated-threat count, persisted-threat
 count, and rendered boundary membership. Compare them to companion artifacts and current evidence. A scope or metadata
 mismatch blocks a verified verdict.
 
+On update, compare the candidate inventory with this original baseline as well as the ledger. Account for removals and
+consolidations using the core skill's criteria and existing evidence and scope rationale; a lower count alone is neither
+success nor failure.
+
+## Bulk property readback
+
+For each saved model, read all properties with one conversion to a fresh private temporary file:
+
+```bash
+tmf convert <model.tm7> --to tmforge-json --out <temporary-directory>/readback.tmforge.json --json
+```
+
+Read `elements` (including boundaries) and `flows` on every `diagrams` page, or at the top level only
+when `diagrams` is absent. The top-level arrays otherwise repeat the first page. Match `id` to native
+inventory GUIDs and compare `properties` with the source, including `Alias` and any `ReviewContext`.
+Use `show --id <guid> --json` for a targeted inspection, not once per object. Discard the temporary file.
+The projection does not carry the native knowledge base, workflow guide or full generated register.
+Never promote it or use it instead of native analysis, threat lists, geometry or visual review.
+
 ## Declarative Manifest Workflow
 
-Keep ledger names and diagram names distinct: ledger `{"id":"F7","name":"Read records"}` becomes manifest
+The ledger's `labelStyle` decides the diagram name. With `"labelStyle": "name"`, ledger
+`{"id":"F7","name":"Read records"}` becomes manifest `{"alias":"F7","name":"Read records"}`: the alias carries the
+identity and the name is all the reader sees. With `"labelStyle": "id-and-name"`, the same flow becomes
 `{"alias":"F7","name":"F7: Read records"}`. Use the same rule for elements and boundaries. Never put the prefix
-inside the ledger's `name`; `models.parity` compares the diagram name with the expected display ID and bare name.
+inside the ledger's `name`. `models.parity` compares each diagram name with the one the ledger's style expects; for a
+name-labelled ledger the verifier reads every object's `Alias` by GUID in one bulk readback.
 
-For page-local flow numbering, ledger `{"id":"F68","displayId":"F1","name":"Action results"}` becomes manifest
+To change a package's style on request, change `labelStyle`, give each manifest object the matching `name`,
+and rebuild. If a name repeats on a page, ask before renaming it: `--baseline` reports a renamed object as a
+reassigned ID. Regenerate any suppression sidecar, because its targets quote the diagram name. Aliases, GUIDs,
+memberships and endpoints do not change.
+
+In a ledger that keeps ID labels, page-local numbering is available. Ledger
+`{"id":"F68","displayId":"F1","name":"Action results"}` becomes manifest
 `{"alias":"F68","name":"F1: Action results"}`. The native `Alias` remains `F68`; only the visible prefix changes.
 Declare pages and number every flow on an opted-in page from F1 without gaps or duplicates. Repeating F1 on another
-page is intentional. The verifier resolves flow identity through `show --id <GUID> --json` and its `Alias` property,
+page is intentional. The verifier resolves flow identity through its GUID and `Alias` property,
 then checks the label, page and endpoints. Never infer the stable alias from a local label or native inventory order.
 Without `displayId`, the existing `id + ": " + name` convention is unchanged.
+
+The same convention applies to elements and boundaries: `{"id":"X28","displayId":"X2","name":"ARM"}` maps to
+`{"alias":"X28","name":"X2: ARM"}`. Number `A`, `X`, `P`, `DS`, and `TB` independently per page. Native object GUIDs,
+aliases, memberships and connector endpoints do not change. The verifier reads each opted-in object kind's aliases
+by GUID, so repeating a local label on another page does not merge identities. Retain existing geometry for a
+label-only update and check the resulting native labels and containment.
 
 When a manifest is source, edit the alias-keyed manifest and generate a candidate:
 
@@ -102,6 +135,12 @@ When a manifest is source, edit the alias-keyed manifest and generate a candidat
 tmf apply <model.tm.json> --dry-run
 tmf apply <model.tm.json> --out <candidate.tm7>
 ```
+
+When a validated ledger declares workflow paths, add `--workflow-ledger <analysis.json>` to `apply` (including
+dry-run) to embed them. For an existing native file, use `tmf import-workflows <source.tm7> --ledger <analysis.json>
+--out <new-guided.tm7>` after native authoring is finished. The importer refuses to overwrite an existing file.
+Check that the selected CLI advertises these options; an older binary cannot deliver a standalone guide. The ledger
+remains authoritative, but Studio reviewers can open the guided `.tm7` without attaching it.
 
 Use `export` only to bootstrap a manifest from an existing direct-mode artifact:
 
@@ -118,7 +157,8 @@ after conversion.
 ## Imperative Authoring Workflow
 
 Use imperative verbs only when direct mode is established or a declarative command is unavailable. Discover exact
-stencil IDs and properties first.
+stencil IDs and properties first. For an update, copy the existing model to the candidate path and modify the copy by
+existing GUID; do not run `new` or recreate retained objects. The creation example below applies only to new models.
 
 ```bash
 tmf new <candidate.tm7> --name "<scope> threat model" --json
@@ -147,49 +187,86 @@ the manifest:
 2. **The canvas is bounded and taller than it is wide** — shapes are clamped past `(1890, 2090)`, connector points
    past `(1990, 2190)`. The tool clamps out-of-range shapes when it loads the file, piling them on top of each
    other, so a diagram cannot be made legible by spreading it sideways. Grow it downwards.
-3. **Two flows between one pair of elements share a label position** unless something moves them apart.
+3. **Several labels can appear on one line even when their text does not overlap.** Sliding labels along the
+  same straight segment does not separate the arrows. Native automatic placement uses distinct curve lanes for
+  named flows sharing endpoints, including flows going in opposite directions.
 
 Consequences for authoring:
 
-- **The flow name is a label, not a sentence.** Write the display ID (the stable ID by default) plus a terse phrase, and keep the sentence in the
-  diagram name only. The canonical ledger holds the bare phrase, and fuller explanations belong in linked evidence
-  claims or threat descriptions. Long labels need more space, but a collision does not imply that names are wrong.
-- **Derive geometry; do not invent it.** The layout generator provided by the loaded `threat-modeling` skill sizes each
-  column gap from labels, wraps complete columns into rows, and optimizes label-on-shape obstructions before crossings
-  and length. Preview warnings are stderr diagnostics with exit `0`, so subprocess `check=True` is supported.
+- **Leave a clear path between the actual endpoints.** Place the primary handoffs in reading order within their
+  evidenced trust boundaries. Put branches beside the step they serve; leave an empty row or column for long
+  returns and space around a hub for distinct incoming and outgoing arrows. For example, if `API -> Worker`
+  passes through an unrelated store, move the store to a free slot in its own boundary and check its incident
+  flows too. Do not redraw the transfer as `API -> Store -> Worker`. A visible line crossing in empty space is
+  preferable to a route that makes a third resource look like a participant.
+- **Use the fewest bends that clear the obstacle.** Keep a clear direct route straight. In Studio, when placement
+  alone is insufficient, select the flow and double-click a segment to add a waypoint. For a detour around a row
+  of resources, put a corner before and after the row in the same empty lane. Keep each segment, label and
+  arrowhead clear of unrelated shapes and boundary titles. A waypoint is a turn, not an element or a handoff.
+  Studio saves the corners in its embedded `.tm7` layout; Microsoft Threat Modeling Tool draws the native
+  connector instead. Manifest flows have no `waypoints` field: adjust the boxes in the authoritative manifest
+  (or the inputs that generate them) and reapply. Do not rely on editing the generated sibling or on Studio-only
+  corners to fix a native-view obstruction.
+- **One architectural handoff, one arrow.** Reuse a connector for equivalent retries. Keep `Submit order` and
+  `Cancel order` separate when they change authority or state differently, even if their endpoints and
+  STRIDE decisions match. An empty acknowledgement that
+  only confirms receipt needs none of its own; a reply disclosing order details has its own reverse connector.
+  Follow the primary path on the rendered page, then the branches. Each label should sit beside its own route, clear
+  of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped
+  without the reader noticing; a clean overlap count alone cannot establish that the diagram reads correctly.
+- **The flow name is a label, not a sentence.** Write a terse phrase, after the display ID (stable ID by default) unless the ledger labels by name. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
+- **Derive geometry; do not invent it.** Use the `strider-threat-modeling` skill's `layout.py` adapter with
+  the same approved `--tmforge` command for previews and manifests. It maps ledger membership and label style
+  to `tmforge layout --plan`. The engine packs nested groups, reserves title space, sizes gaps from labels,
+  and wraps complete columns into rows. Follow the core skill's human-review layout policy:
+  proportions are a soft preference considered alongside routing, not permission to simplify the architecture.
+  Canvas limits and label clearance precede the combined crossing/proportion cost and connector length.
+  Preview warnings are stderr diagnostics with exit `0`, so subprocess `check=True` is supported.
   Add `--strict` to return `1` on warnings; malformed input returns `2`. Seeded restarts explore alternate automatic
-  cycle-breaking/layering and within-group order; explicitly supplied columns stay fixed. Equal output across seeds
+  cycle-breaking/layering, within-group order and grid widths. Equal output across seeds
   means no better candidate was found, not that the remaining crossings are unavoidable. More restarts may not help.
 - **Let tmforge place new labels, then verify.** CLI authoring and structural `.tm7` exports try to place new flow
   labels clear of shapes and other labels by adjusting curve handles. This is not a guarantee that every label fits.
   A straight-line preview collision can disappear in the generated artifact; do not change evidenced names or flows
-  merely to clear a prediction. The native artifact check, not preview `--strict`, is the delivery gate.
+  merely to clear a prediction. Inspect the saved artifact, not just preview warnings.
   Preserving native saves retain existing connector geometry unless edited; they do not automatically tidy the model.
-  Confirm the result with `tmforge layout --check <model> --json`; it exits non-zero while any label is still
-  covered. When the installed version has no `--check`, use
-  the layout checker provided by the loaded `threat-modeling` skill instead.
+  `tmforge layout --check <model> --json` still exits `1` on overlaps. A valid `layout` response with
+  positive `data.labelOverlaps` and matching `data.overlaps` is a presentation warning for a draft.
+  Do not ignore an arbitrary nonzero exit, malformed output or failed structural check.
+- **Check the line as well as the label.** Neither a clear label nor a low connector-crossing count rules out a
+  line through a resource. `apply` tries to route around unrelated components without moving the boxes.
+  When available, inspect `data.obstructedRoutes` and `data.routeObstructions` in `layout --check --json`:
+  these are advisory, so exit `0` alone does not mean the routes are clear. Resolve each `diagramId`, `flowId`
+  and blocking `shapeIds` against the native inventory. If these fields are absent, use `read_geometry` from
+  the core skill's `check_layout.py`. Compare the native curve (source, curve handle, target) with non-endpoint shapes,
+  excluding its source and target by GUID. Boundary interiors are not obstacles: allow the intended crossing,
+  but keep the line off the boundary title. After moving a shape or bending a line, recheck all affected routes
+  in the saved candidate; inspect Studio separately when relying on waypoints.
 - **Use explicit page-local views when wrapping is insufficient.** Declare ordered `pages` with stable `PG1`, `PG2`
   IDs and unique names in the ledger, then assign every boundary and element a `pageId`. Flows inherit the shared
   endpoint page; cross-page connectors are rejected, not dropped. Split only where no material flow crosses the
-  split. Do not merge request/response flows, remove content, or invent external endpoints just to pass a layout gate.
+  split and every boundary keeps its members. If a split would sever a handoff, keep one native page and use the
+  report's ordered workflow tables for focused views. Do not clone endpoints, merge material flows, or drop a branch to make a page fit.
 
 For an existing alias-keyed manifest, refresh geometry without rewriting its controls or stencil selections:
 
 ```bash
-python3 <threat-modeling-skill-directory>/scripts/layout.py analysis.json --manifest model.tm.json --out candidate.tm.json
-python3 <threat-modeling-skill-directory>/scripts/layout.py analysis.json --page PG1 --json
+python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --tmforge '<complete command>' --manifest model.tm.json --out candidate.tm.json
+python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --tmforge '<complete command>' --page PG1 --json
 ```
 
 The refresh maps ledger page IDs to manifest `pages[].alias` and `page` on boundaries/elements. It updates all pages;
-`--page` is a preview selector by ID, name, or one-based index. Legacy `--json` returns the alias-to-box map; declared
-pages return `{"pages":[{"id":"PG1","name":"Runtime","boxes":{...},...}]}`. Manifest refresh refuses inventory,
-name, or endpoint mismatches and preserves properties. With `--strict`, warnings leave an existing output untouched.
+`--page` is a preview selector by ID, name, or one-based index. `--json` always returns a `pages` array with
+each page's alias-to-box map, geometry and warnings. A single unnamed page has `id: ""` and `name: "Diagram 1"`.
+Manifest refresh refuses inventory, name or endpoint mismatches and preserves properties. With `--strict`,
+warnings leave an existing output untouched.
 
-Preview improvements can become worse native diagrams. For `--manifest` with `--restarts`, pass the same selected
-CLI via `--tmforge '<complete command>'`. The generator applies unseeded and restarted candidates in temporary
-directories and uses the native layout checker. Restarted output must pass and improve without worsening crossings,
-label obstructions, width, or height on any page; otherwise the unseeded candidate is emitted. The comparison is
-reported on stderr. This is final-candidate comparison, not native scoring of every internal permutation.
+Use `--manifest` for automatic placement, not just preview boxes. After a temporary apply, label collisions
+trigger one native retry with eight restarts and seed 7. An explicit `--restarts` budget replaces that retry.
+The adapter compares the saved diagrams using the same CLI, including `diff --json` for structural and
+trust-crossing parity. A page may grow within canvas limits if it clears all label collisions. Crossings,
+route obstructions and combined proportion/crossing cost must not regress on any page. Do not manually
+cycle through seeds or rerun the assessment for cosmetic issues.
 
 When invoking layout via `rebuild_package.py --manifest-command`, that command runs in candidate staging cwd.
 Keep package input/output paths relative (for example `--manifest model.tm.json --out model.tm.json`); absolute
@@ -201,22 +278,22 @@ that flag after confirming the edit does not affect generated properties. The co
 still run. There is no universal manifest-relevant ledger projection for custom commands: evidence changes can
 alter encoded controls, and generators can also depend on external files or configuration.
 
-`tmforge layout` rearranges the whole diagram. Newer versions are trust-boundary aware — every component keeps the
+Without `--plan`, `--labels` or `--check`, `tmforge layout` rearranges the whole diagram. Newer versions are trust-boundary aware — every component keeps the
 boundary it was inside, each boundary is resized around its members, and columns wrap instead of running off the
 canvas — but older ones move elements while leaving boundaries where they are, which lands elements outside the
 boundary they belong to and is a semantic regression, not a cosmetic one. Do not assume which you have: run
 `tmforge layout --help` and treat the presence of `--labels` as the signal, and compare rendered membership before
 and after whenever you rearrange. On a model with deliberate placement, prefer `tmforge layout --labels`, which
-places the labels and leaves every shape exactly where the manifest put it.
+adjusts automatic routes and labels without moving shapes or endpoints.
 
 Carry geometry in the manifest, where it is reviewable and reproducible. Use `x`, `y`, `width`, and
 `height`; current manifest preflight rejects unknown fields such as `left`, `top`, `posX`, `posY`, and nested
 `position` rather than silently ignoring them. Older binaries can differ, so verify serialized placement.
 Resolve the layout generator and checker from the
-loaded `threat-modeling` skill's bundled resources. Use the generator to derive geometry from the ledger and
-the checker to confirm the result: it fails a diagram whose
-canvas runs past the tool's limit or whose flow label is completely hidden behind a shape, and warns for every label
-printed over something. The unified package verifier runs the same checker.
+loaded `strider-threat-modeling` skill's bundled resources. Use the generator to derive geometry from the ledger and
+the checker to confirm the result. Canvas overflow, overlapping shapes and false trust membership fail.
+The unified verifier reports residual label collisions, hidden labels and obstructed routes as draft
+warnings. Keep the valid draft and its diagram together; report readability separately from lifecycle approval.
 
 If a full re-layout is genuinely unavoidable, compare rendered membership and analyzer crossings before and after and
 reject any semantic change.
@@ -292,19 +369,20 @@ The NAME (Generic Process) ID=<guid> ...     # inline form
 Generate the sidecar rather than transcribing it, which handles both shapes and proves the result covers every finding:
 
 ```bash
-python3 <threat-modeling-skill-directory>/scripts/generate_suppressions.py <model>.tm7 <justifications.json> \
+python3 <strider-threat-modeling-skill-directory>/scripts/generate_suppressions.py <model>.tm7 <justifications.json> \
     --out <model>.tm.suppressions.json --verify
 ```
 
-Resolve the script from the bundled sibling `threat-modeling` skill, not from `PATH`
+Resolve the script from the bundled sibling `strider-threat-modeling` skill, not from `PATH`
 or the analyzed repository's skills directory.
 
 `--verify` re-runs the analyzer with the sidecar applied and fails unless the residual finding count reaches zero, so
 an entry that parsed but never matched is reported instead of assumed effective. The generator's justification-map
 contract uses rule and the **bare ledger name**, not ledger ID or the prefixed display name, for example
-`{"TM1014":{"Snapshot volume":"Evidence-backed justification"}}`. Both `DS1: Snapshot volume` and legacy
-`DS1 Snapshot volume` are accepted for extraction; the original analyzer descriptor is retained byte-for-byte.
-Named pages and subtype stencils are supported. Canonical manifests still use `ALIAS: Name` for model parity.
+`{"TM1014":{"Snapshot volume":"Evidence-backed justification"}}`. ID-labelled targets require a colon,
+as in `DS1: Snapshot volume`. For a name-labelled ledger add `--label-style name`, which takes the whole
+diagram name as the lookup key; the rebuild driver adds it from the ledger. The generator preserves the
+original analyzer descriptor byte-for-byte, including named pages and subtype stencils.
 Preserve ledger IDs across updates; this lookup convention is not permission to renumber them when inserting an element.
 
 ## Candidate Validation
@@ -316,7 +394,7 @@ tmf open <candidate.tm7> --json
 tmf list boundaries <candidate.tm7> --json
 tmf list components <candidate.tm7> --json
 tmf list flows <candidate.tm7> --json
-tmf show <candidate.tm7> --id <material-guid> --json
+tmf convert <candidate.tm7> --to tmforge-json --out <temporary-directory>/readback.tmforge.json --json
 tmf render <candidate.tm7> --plain
 tmf analyze <candidate.tm7> --max-severity error
 tmf threats <candidate.tm7> --json
@@ -346,6 +424,25 @@ tmf convert <model.tm7> --to <supported-format>
 Generated reports and conversions are outputs, not semantic sources. Validate converted artifacts separately when the
 user intends to rely on them.
 
+## Launcher troubleshooting
+
+The managed launcher supports Linux (glibc), macOS and Windows on x64 and arm64. It extracts only the expected
+executable and makes no `PATH`, system installation or .NET runtime changes. Missing or modified cache entries
+fail with an installation hint; follow the [approval procedure](../SKILL.md#locate-the-tool) before installation.
+Use `--cache-dir` before `--` to select a private writable cache outside the plugin, consistently for every invocation.
+
+On Windows the default is `%LOCALAPPDATA%\tmforge\copilot` (or `%USERPROFILE%\AppData\Local\tmforge\copilot` when
+`LOCALAPPDATA` is unset or empty). `--status` reports the full binary path without creating it. A permission error
+naming `C:\` can refer to an ancestor check, not the download destination. Do not elevate or grant write access to
+the drive root. If the launcher or baseline validator reports an unsafe ACL, inspect the named path and use a
+private cache (`--cache-dir`) or baseline directory (`--state-dir`) with trusted ancestors.
+
+On macOS, unsigned or unnotarized does not necessarily mean quarantined. If execution is blocked, record the actual
+error and inspect the exact cached binary's `com.apple.quarantine` attribute with the system `xattr` utility. Do not
+infer quarantine from a killed process alone. Download approval is not approval to remove quarantine: leave any
+exception to explicit user approval and local security policy. Never clear attributes automatically, remove
+`com.apple.provenance`, disable Gatekeeper, or bypass a malware alert or organization-managed restriction.
+
 ## Troubleshooting
 
 - **Invalid property value**: query the exact property schema and use the evidenced canonical value. Use force only
@@ -364,7 +461,6 @@ user intends to rely on them.
   references with the final topology.
 - **Rendering is visually compressed**: use semantic inventories and properties as the correctness source; rendering
   is a topology sanity check.
-- **The model is unreadable in the Microsoft Threat Modeling Tool**: run `tmforge layout --check <model> --json` and
-  the page-aware layout checker. Use labels-only placement for collisions on correctly placed shapes; regenerate
-  candidate geometry with the collision-aware generator when shape slots need adjustment. It wraps wide columns;
-  declared pages provide independent canvases. Shorten only genuinely verbose labels, never past their meaning.
+- **The model is unreadable in the Microsoft Threat Modeling Tool**: inspect `tmforge layout --check <model> --json`
+  and the page-aware layout checker. Use automatic manifest recovery for generated geometry. For hand-placed
+  shapes, try `--labels` on a copy and keep it only if it improves the saved result without a semantic change.

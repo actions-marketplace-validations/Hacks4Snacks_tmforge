@@ -16,7 +16,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
         [TestMethod]
         public void UndeclaredChannelIsNetwork()
         {
-            Connector edge = new () { Guid = Guid.NewGuid() };
+            Connector edge = new() { Guid = Guid.NewGuid() };
             Assert.IsTrue(EdgeChannelInfo.IsNetworkChannel(edge));
         }
 
@@ -51,13 +51,13 @@ namespace ThreatModelForge.Analysis.Rules.Tests
             edge.Properties.Add(new StringDisplayAttribute { DisplayName = "Name", Value = "local KEK read" });
             edge.Properties.Add(new HeaderDisplayAttribute { DisplayName = "Flow", Value = "Flow" });
 
-            ThreatModel model = new ()
+            ThreatModel model = new()
             {
                 DrawingSurfaceList = { new DrawingSurfaceModel { Lines = { { edge.Guid, edge } } } },
             };
 
             using var target = new EdgeMissingPortRule();
-            MockMessageWriter writer = new ();
+            MockMessageWriter writer = new();
             target.Evaluate(new RuleEvaluationContext(model, writer));
 
             Assert.AreEqual(0, writer.Messages.Count, "a non-network edge must not raise the missing-port finding");
@@ -65,7 +65,7 @@ namespace ThreatModelForge.Analysis.Rules.Tests
 
         private static Connector Edge(string channel)
         {
-            Connector edge = new () { Guid = Guid.NewGuid() };
+            Connector edge = new() { Guid = Guid.NewGuid() };
             edge.Properties.Add(new CustomStringDisplayAttribute { Value = "Channel:" + channel });
             return edge;
         }

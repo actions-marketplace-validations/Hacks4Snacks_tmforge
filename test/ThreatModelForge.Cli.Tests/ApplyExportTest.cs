@@ -6,6 +6,8 @@ namespace ThreatModelForge.Cli.Tests
     using System.IO;
     using System.Linq;
     using System.Text.Json;
+    using System.Text.Json.Nodes;
+    using System.Xml.Linq;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using ThreatModelForge.Engine;
     using ThreatModelForge.Model;
@@ -128,6 +130,63 @@ namespace ThreatModelForge.Cli.Tests
             }
         }
 
+        /// <summary>Generated and migrated native files are self-contained; import never rewrites an existing destination.</summary>
+        [TestMethod]
+        public void WorkflowGuideGenerationAndMigrationPreserveNativeData()
+        {
+            const string Ledger = """
+                {"schemaVersion":1,"elements":[{"id":"a"},{"id":"b"}],"evidence":[{"id":"E1","type":"source","claim":"PRIVATE-LEDGER-TEXT"}],
+                 "flows":[{"id":"primary","sourceId":"a","targetId":"b","name":"Request"}],
+                 "workflowPaths":[{"name":"Deliver","flowIds":["primary"],"evidenceIds":["E1"],"links":[{"kind":"related-view","path":"Related","evidenceIds":["E1"]}]},
+                                  {"name":"Related","flowIds":["primary"],"evidenceIds":["E1"]}]}
+                """;
+            string manifest = Path.Join(this.WorkingDirectory, "model.tm.json");
+            string ledger = Path.Join(this.WorkingDirectory, "analysis.json");
+            string original = Path.Join(this.WorkingDirectory, "source.tm7");
+            string generated = Path.Join(this.WorkingDirectory, "generated.tm7");
+            string migrated = Path.Join(this.WorkingDirectory, "migrated.tm7");
+            File.WriteAllText(manifest, AliasedFlowManifest);
+            File.WriteAllText(ledger, Ledger);
+            Assert.AreEqual(0, ApplyCommand.Run(new[] { manifest, "--out", generated, "--workflow-ledger", ledger }));
+            Assert.AreEqual(0, ApplyCommand.Run(new[] { manifest, "--out", original }));
+            XDocument opaque = XDocument.Load(original);
+            opaque.Root!.Add(new XElement(XNamespace.Get("urn:fixture") + "Annotation", "retained"));
+            opaque.Save(original);
+            byte[] baseline = File.ReadAllBytes(original);
+            Assert.AreEqual(0, ImportWorkflowsCommand.Run(new[] { original, "--ledger", ledger, "--out", migrated }));
+            foreach (string output in new[] { generated, migrated })
+            {
+                WorkflowGuideDto? guide = EngineService.ReadModel(File.ReadAllBytes(output), "tm7").WorkflowGuide;
+                Assert.IsNotNull(guide);
+                Assert.AreEqual("primary", guide.Paths[0].FlowIds.Single());
+                Assert.AreEqual("related-view", guide.Paths[0].Links![0].Kind);
+                Assert.AreEqual("Related", guide.Paths[0].Links![0].Path);
+                Assert.AreEqual("a", guide.Bindings["primary"].Source);
+                Assert.IsFalse(File.ReadAllText(output).Contains("PRIVATE-LEDGER-TEXT", StringComparison.Ordinal));
+            }
+
+            XDocument copied = XDocument.Load(migrated);
+            copied.Root!.Element(XNamespace.Get("urn:tmforge:studio:v1") + "State")?.Remove();
+            Assert.IsTrue(XNode.DeepEquals(XDocument.Load(original).Root, copied.Root));
+            CollectionAssert.AreEqual(baseline, File.ReadAllBytes(original));
+            Assert.AreEqual(1, ImportWorkflowsCommand.Run(new[] { original, "--ledger", ledger, "--out", original }));
+            XDocument extended = XDocument.Load(migrated);
+            XElement state = extended.Root!.Elements(XNamespace.Get("urn:tmforge:studio:v1") + "State").Single();
+            JsonObject stateJson = JsonNode.Parse(state.Value)?.AsObject() ?? throw new InvalidOperationException();
+            stateJson["futureViewField"] = "untouched";
+            state.Value = stateJson.ToJsonString();
+            extended.Save(migrated);
+            string refreshed = Path.Join(this.WorkingDirectory, "refreshed.tm7");
+            File.WriteAllText(ledger, Ledger.Replace("Deliver", "Updated path", StringComparison.Ordinal));
+            Assert.AreEqual(0, ImportWorkflowsCommand.Run(new[] { migrated, "--ledger", ledger, "--out", refreshed }));
+            StringAssert.Contains(File.ReadAllText(refreshed), "futureViewField");
+            Assert.AreEqual("Updated path", EngineService.ReadModel(File.ReadAllBytes(refreshed), "tm7").WorkflowGuide?.Paths[0].Name);
+            byte[] existing = File.ReadAllBytes(generated);
+            File.WriteAllText(ledger, Ledger.Replace("\"sourceId\":\"a\"", "\"sourceId\":\"b\"", StringComparison.Ordinal));
+            Assert.Throws<InvalidDataException>(() => ApplyCommand.Run(new[] { manifest, "--out", generated, "--workflow-ledger", ledger }));
+            CollectionAssert.AreEqual(existing, File.ReadAllBytes(generated));
+        }
+
         /// <summary>
         /// <c>apply</c> materializes the manifest into a model with the right element/flow/boundary counts.
         /// </summary>
@@ -235,6 +294,61 @@ namespace ThreatModelForge.Cli.Tests
             }
 
             Assert.IsTrue(foundP1, "the exported manifest must preserve P1 with its boundary membership");
+        }
+
+        /// <summary>Reviewer prose follows its object and direction through native and JSON saves, export, and reporting.</summary>
+        [TestMethod]
+        public void ReviewContextRoundTripsWithoutForceOrLabelMatching()
+        {
+            string manifest = this.WriteManifest("{\"pages\":[{\"name\":\"Orders\"},{\"name\":\"Other\"}]," +
+                "\"boundaries\":[{\"alias\":\"zone\",\"name\":\"Orders zone\",\"props\":{\"ReviewContext\":\"Ownership changes here.\"}}]," +
+                "\"elements\":[{\"alias\":\"app\",\"kind\":\"process\",\"name\":\"App\",\"props\":{\"ReviewContext\":\"Accepts orders.\"}}," +
+                "{\"alias\":\"log\",\"kind\":\"store\",\"name\":\"Log\"}]," +
+                "\"flows\":[{\"alias\":\"event\",\"from\":\"app\",\"to\":\"log\",\"name\":\"Event\",\"props\":{\"ReviewContext\":\"Record: why & when.\\nUnknown: <confirm>\"}}," +
+                "{\"alias\":\"reply\",\"from\":\"log\",\"to\":\"app\",\"name\":\"Event\",\"props\":{\"ReviewContext\":\"Signals receipt.\"}}]}");
+            string native = Path.Join(this.WorkingDirectory, "context.tm7");
+            string canonical = Path.Join(this.WorkingDirectory, "context.tmforge.json");
+            Assert.AreEqual(0, Capture(() => ApplyCommand.Run(new[] { manifest, "--out", native })).Exit);
+            Assert.AreEqual(0, Capture(() => ConvertCommand.Run(new[] { native, "--to", "tmforge-json", "--out", canonical })).Exit);
+            foreach (string model in new[] { native, canonical })
+            {
+                (int exit, string json) = Capture(() => ExportCommand.Run(new[] { model }));
+                Assert.AreEqual(0, exit);
+                using JsonDocument exported = JsonDocument.Parse(json);
+                JsonElement root = exported.RootElement;
+                Assert.AreEqual("Ownership changes here.", root.GetProperty("boundaries")[0].GetProperty("props").GetProperty("ReviewContext").GetString());
+                JsonElement app = root.GetProperty("elements").EnumerateArray().Single(item => item.GetProperty("alias").GetString() == "app");
+                Assert.AreEqual("Accepts orders.", app.GetProperty("props").GetProperty("ReviewContext").GetString());
+                JsonElement flow = root.GetProperty("flows").EnumerateArray().Single(item => item.GetProperty("alias").GetString() == "event");
+                const string note = "Record: why & when.\nUnknown: <confirm>";
+                Assert.AreEqual(note, flow.GetProperty("props").GetProperty("ReviewContext").GetString());
+
+                (int listExit, string listed) = Capture(() => ListCommand.Run(new[] { "flows", model, "--json" }));
+                Assert.AreEqual(0, listExit);
+                using JsonDocument inventory = JsonDocument.Parse(listed);
+                JsonElement events = inventory.RootElement.GetProperty("data").GetProperty("items");
+                Assert.IsTrue(events.EnumerateArray().Any(item => item.GetProperty("reviewContext").GetString() == note));
+
+                (int reportExit, string html) = Capture(() => ReportCommand.Run(new[] { model }));
+                Assert.AreEqual(0, reportExit);
+                XDocument report = XDocument.Parse(html);
+                XElement section = report.Descendants("section").Single(item => (string?)item.Attribute("class") == "object-context");
+                Assert.AreEqual("Orders", section.Parent!.Descendants("h2").First().Value);
+                Dictionary<string, string> rows = section.Descendants("dt").ToDictionary(term => term.Value, term => term.ElementsAfterSelf("dd").Single().Value);
+                Assert.AreEqual(note, rows["Event: App -> Log"]);
+                Assert.AreEqual("Signals receipt.", rows["Event: Log -> App"]);
+                Assert.AreEqual("Accepts orders.", rows["App"]);
+                Assert.AreEqual("Ownership changes here.", rows["Orders zone"]);
+                Assert.AreEqual(4, rows.Count);
+                Assert.IsFalse(section.Descendants("confirm").Any());
+
+                (int markdownExit, string markdown) = Capture(() => ReportCommand.Run(new[] { "--format", "md", model }));
+                Assert.AreEqual(0, markdownExit);
+                StringAssert.Contains(markdown, "| Flow ID | Name | Source | Target | Review context |");
+                StringAssert.Contains(markdown, "Record&#58; why &#38; when.<br />Unknown&#58; &#60;confirm&#62;");
+                StringAssert.Contains(markdown, "| Ownership changes here. |");
+                StringAssert.Contains(markdown, "| Accepts orders. |");
+            }
         }
 
         /// <summary>

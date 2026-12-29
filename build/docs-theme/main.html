@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+
+{% macro guide_links(items) %}
+  {% set icons = {'README.md': 'house', 'quickstart.md': 'bolt', 'overview.md': 'diagram-project', 'installation.md': 'download', 'studio-guide.md': 'pen-ruler', 'analysis-rules.md': 'list-check', 'deployment.md': 'cloud-arrow-up', 'cli-reference.md': 'terminal', 'formats.md': 'file-lines', 'api-reference.md': 'code'} %}
+  <ul class="guide-links">
+    {% for item in items if not item.is_link %}
+      <li>{% if item.is_section %}
+        <span class="guide-group">{{ item.title }}</span>{{ guide_links(item.children) }}
+      {% else %}
+        <a href="{{ item.url|url }}"{% if item.active %} aria-current="page"{% endif %}>
+          <i class="fa-solid fa-{{ icons.get(item.file.src_uri, 'file-lines') }} fa-fw" aria-hidden="true"></i>{{ item.title }}
+        </a>
+      {% endif %}</li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+
+{% macro sections(items) %}
+  <ul class="nav flex-column">
+    {% for item in items %}
+      {% if item.level <= 3 %}
+        <li class="nav-item"><a class="nav-link" href="{{ '#section-' ~ item.id if item.id[:1].isdigit() else item.url }}">{{ item.title }}</a>
+          {% if item.level < 3 and item.children %}{{ sections(item.children) }}{% endif %}
+        </li>
+      {% endif %}
+    {% endfor %}
+  </ul>
+{% endmacro %}
+
+{% block site_meta %}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if page and page.is_homepage %}<meta name="description" content="{{ config.site_description|e }}">{% endif %}
+  {% if page and page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url|e }}">{% endif %}
+  <link rel="icon" type="image/png" href="{{ 'assets/tmforge.png'|url }}">
+  <script>
+    (() => {
+      const param = new URLSearchParams(window.location.search).get("scoutTheme");
+      const preference = window.matchMedia("(prefers-color-scheme: dark)");
+      const key = "tmforge.studio.theme";
+      const apply = () => {
+        let theme = param;
+        if (theme !== "light" && theme !== "dark") {
+          try { theme = window.localStorage.getItem(key); } catch { /* Storage is optional. */ }
+        }
+        if (theme !== "light" && theme !== "dark") theme = preference.matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.setAttribute("data-bs-theme", theme);
+      };
+      apply();
+      preference.addEventListener("change", apply);
+      window.addEventListener("storage", event => { if (event.key === key || event.key === null) apply(); });
+    })();
+  </script>
+{% endblock %}
+
+{% block styles %}
+  {{ super() }}
+  <style>
+    :root {
+      color-scheme: light;
+      --cp-bg: #f7f4ef;
+      --cp-bg-elevated: #fcfbf8;
+      --cp-surface: #ffffff;
+      --cp-surface-soft: #f5f5f5;
+      --cp-border: #dedede;
+      --cp-border-strong: #919191;
+      --cp-text: #242424;
+      --cp-text-muted: #5c5c5c;
+      --cp-text-soft: #6f6f6f;
+      --cp-accent: #b11f4b;
+      --cp-accent-hover: #9a1a41;
+      --cp-accent-soft: rgba(177, 31, 75, 0.08);
+      --cp-accent-fg: #ffffff;
+      --cp-success: #16a34a;
+      --cp-danger: #dc2626;
+      --cp-warning: #f59e0b;
+      --cp-link: #0078d4;
+      --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.12);
+      --cp-overlay: rgba(255, 255, 255, 0.8);
+      --cp-panel: rgba(255, 255, 255, 0.86);
+      --cp-panel-strong: rgba(255, 255, 255, 0.96);
+      --cp-sheen: rgba(255, 255, 255, 0.55);
+      --cp-highlight: rgba(177, 31, 75, 0.12);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --cp-bg: #3d3b3a;
+      --cp-bg-elevated: #343231;
+      --cp-surface: #292929;
+      --cp-surface-soft: #2e2e2e;
+      --cp-border: #474747;
+      --cp-border-strong: #5f5f5f;
+      --cp-text: #dedede;
+      --cp-text-muted: #919191;
+      --cp-text-soft: #b0b0b0;
+      --cp-accent: #fd8ea1;
+      --cp-accent-hover: #fb7b91;
+      --cp-accent-soft: rgba(253, 142, 161, 0.14);
+      --cp-accent-fg: #1a1a1a;
+      --cp-success: #4ade80;
+      --cp-danger: #f87171;
+      --cp-warning: #fbbf24;
+      --cp-link: #4da6ff;
+      --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+      --cp-overlay: rgba(41, 41, 41, 0.88);
+      --cp-panel: rgba(41, 41, 41, 0.72);
+      --cp-panel-strong: rgba(41, 41, 41, 0.96);
+      --cp-sheen: rgba(255, 255, 255, 0.04);
+      --cp-highlight: rgba(253, 142, 161, 0.14);
+    }
+  </style>
+{% endblock %}
+
+{% block site_name %}
+  <a class="skip-guide" href="#guide-content">Skip to content</a>
+  <a class="navbar-brand" href="{{ nav.homepage.url|url }}"><img src="{{ 'assets/tmforge.png'|url }}" width="32" height="32" alt=""><span>Threat Model Forge</span><small>Docs</small></a>
+  <a class="doc-tool mobile-search" href="#" data-bs-toggle="modal" data-bs-target="#mkdocs_search_modal" aria-label="Search" title="Search documentation"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></a>
+{% endblock %}
+
+{% block site_nav %}
+  <nav class="mobile-guides" aria-label="Guides">{{ guide_links(nav) }}</nav>
+{% endblock %}
+
+{% block next_prev %}{% endblock %}
+{% block repo %}{% endblock %}
+
+{% block search_button %}
+  <li class="desktop-search"><a class="doc-tool" href="#" data-bs-toggle="modal" data-bs-target="#mkdocs_search_modal" title="Search documentation"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Search</a></li>
+  {% for item in nav if item.is_link %}
+    <li><a class="doc-tool studio-action" href="{{ item.url|url }}">{{ item.title }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></li>
+  {% endfor %}
+{% endblock %}
+
+{% block content %}
+  {% set outline = page.toc|list if page else [] %}
+  {% if outline|length == 1 and outline[0].level == 1 %}{% set outline = outline[0].children %}{% endif %}
+  <div class="docs-workspace">
+    <nav class="guide-rail" aria-label="Guides">{{ guide_links(nav) }}</nav>
+    <main class="guide-reader" id="guide-content" tabindex="-1">
+      {% if page and not page.is_homepage %}
+        <nav class="guide-path" aria-label="Breadcrumb"><a href="{{ nav.homepage.url|url }}">Docs</a>
+          {% if page.parent %}<i class="fa-solid fa-angle-right" aria-hidden="true"></i> {{ page.parent.title }}{% endif %}
+        </nav>
+      {% endif %}
+      {% if outline %}
+        <details class="compact-outline"><summary>On this page</summary><nav aria-label="Sections">{{ sections(outline) }}</nav></details>
+      {% endif %}
+      {% block guide_article %}{% include "content.html" %}{% endblock %}
+      {% if page and (page.previous_page or page.next_page) %}
+        <nav class="navbar guide-pager" aria-label="Adjacent guides">
+          {% if page.previous_page %}<a rel="prev" href="{{ page.previous_page.url|url }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> {{ page.previous_page.title }}</a>{% endif %}
+          {% if page.next_page %}<a rel="next" href="{{ page.next_page.url|url }}">{{ page.next_page.title }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>{% endif %}
+        </nav>
+      {% endif %}
+    </main>
+    {% if outline %}
+      <aside class="outline-rail"><nav class="bs-sidebar" aria-label="On this page">
+        <span class="guide-group">On this page</span>{{ sections(outline) }}
+      </nav></aside>
+    {% endif %}
+  </div>
+{% endblock %}
+
+{% block footer %}
+  <div class="guide-footer"><a href="{{ config.repo_url|e }}"><i class="fa-brands fa-github" aria-hidden="true"></i> Threat Model Forge</a>
+    {% if page and page.edit_url %}<a href="{{ page.edit_url|e }}"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit this page</a>{% endif %}
+  </div>
+{% endblock %}

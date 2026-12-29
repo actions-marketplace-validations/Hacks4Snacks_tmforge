@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { EngineWorker, type Inspection } from '../engine';
-import type { createCopilotTools } from '../copilot';
+import { askCopilot, type createCopilotTools } from '../copilot';
 
 export async function run(): Promise<void> {
 	console.log('Extension-host runtime:', JSON.stringify({ platform: process.platform, arch: process.arch, versions: process.versions }));
@@ -19,7 +18,9 @@ export async function run(): Promise<void> {
 	}>('hacks4snacks.tmforge');
 	assert.ok(extension, 'Extension was not loaded');
 	const api = await extension.activate();
-	const directory = await mkdtemp(join(tmpdir(), 'tmforge-vscode-test-'));
+	const runDirectory = process.env.TMFORGE_TEST_RUN_DIR;
+	assert.ok(runDirectory, 'Launch extension-host tests with npm run test:extension');
+	const directory = await mkdtemp(join(runDirectory, 'fixtures-'));
 	try {
 		await verifyCopilotTools(api, directory);
 		if (process.env.TMFORGE_TEST_COPILOT === '1') return;
@@ -250,8 +251,34 @@ export async function run(): Promise<void> {
 		throw error;
 	} finally {
 		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-		await rm(directory, { recursive: true, force: true });
 	}
+}
+
+async function verifyStudioAssistant(document: vscode.TextDocument, token: vscode.CancellationToken): Promise<void> {
+	const received: string[] = [];
+	const params = { version: document.version, prompt: 'Explain the selected diagram object' };
+	const send = (text: string) => received.push(text);
+	const model = {
+		maxInputTokens: 1024,
+		countTokens: async () => 8,
+		async sendRequest(messages: vscode.LanguageModelChatMessage[], options: vscode.LanguageModelChatRequestOptions, cancellation: vscode.CancellationToken) {
+			assert.equal(messages.length, 1);
+			assert.equal((messages[0].content[0] as vscode.LanguageModelTextPart).value, params.prompt);
+			assert.equal(options.tools, undefined);
+			assert.equal(cancellation, token);
+			return { text: (async function* () { yield 'First'; yield ' second'; })() };
+		},
+	} as unknown as vscode.LanguageModelChat;
+	const models = { selectChatModels: async (selector?: vscode.LanguageModelChatSelector) => {
+		assert.deepEqual(selector, { vendor: 'copilot' });
+		return [model];
+	} };
+	await askCopilot(document, params, token, send, models);
+	assert.deepEqual(received, ['First', ' second']);
+	await assert.rejects(askCopilot(document, { ...params, version: document.version - 1 }, token, send, models), /document changed/i);
+	await assert.rejects(askCopilot(document, params, token, send, { selectChatModels: async () => [] }), /No GitHub Copilot model/);
+	await assert.rejects(askCopilot(document, { ...params, prompt: 'a'.repeat(65537) }, token, send, models), /64 KiB/);
+	assert.equal(document.version, params.version);
 }
 
 async function verifyCopilotTools(api: { tools: ReturnType<typeof createCopilotTools>; diagnostics: vscode.DiagnosticCollection; waitUntilRendered(document: vscode.TextDocument): Promise<void> }, directory: string): Promise<void> {
@@ -287,6 +314,7 @@ async function verifyCopilotTools(api: { tools: ReturnType<typeof createCopilotT
 		assert.ok(document?.isUntitled);
 		assert.match(document.uri.path, /^Untitled-\d+$/, 'Copilot drafts must not have an associated filesystem path');
 		await api.waitUntilRendered(document);
+		await verifyStudioAssistant(document, cancellation.token);
 		assert.equal(document.isDirty, true, `Created draft must retain unsaved content: ${JSON.stringify({ created, version: document.version, text: document.getText() })}`);
 		await vscode.commands.executeCommand('tmforge.analyze', document.uri);
 		assert.ok(api.diagnostics.get(document.uri)?.some(diagnostic => diagnostic.code === 'TM1003'));
@@ -382,6 +410,7 @@ async function verifyCopilotTools(api: { tools: ReturnType<typeof createCopilotT
 			const ordinary = vscode.workspace.textDocuments.find(document => document.isUntitled && !document.isClosed);
 			assert.ok(ordinary, 'Disabling Copilot must not disable ordinary model creation');
 			await api.waitUntilRendered(ordinary);
+			await assert.rejects(askCopilot(ordinary, {}, cancellation.token, () => {}, { selectChatModels: async () => [] }), /disabled/);
 			await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
 		} finally { await configuration.update('copilot.enabled', undefined, vscode.ConfigurationTarget.Global); }
 		const confirmation = await api.tools.tmforge_update_model.prepareInvocation?.({ input: { uri: native.uri.toString(), revision: baseline.revision, model: next } }, cancellation.token);

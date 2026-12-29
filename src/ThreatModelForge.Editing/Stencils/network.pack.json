@@ -1,0 +1,13 @@
+{
+  "id": "network",
+  "name": "Network & Edge",
+  "useSchemaDefaults": true,
+  "stencils": [
+    { "id": "network-firewall", "base": "process", "label": "Firewall", "category": "Traffic Handling", "blurb": "Evaluates traffic against network rules", "tags": ["network", "edge", "firewall", "packet filter", "acl"] },
+    { "id": "network-load-balancer", "base": "process", "label": "Load Balancer", "category": "Traffic Handling", "blurb": "Distributes requests across backends", "tags": ["network", "edge", "load balancer", "lb", "l4", "l7"] },
+    { "id": "network-reverse-proxy", "base": "process", "label": "Reverse Proxy", "category": "Traffic Handling", "blurb": "Receives requests on behalf of upstream services", "tags": ["network", "edge", "reverse proxy", "nginx", "envoy", "haproxy"] },
+    { "id": "network-dns-resolver", "base": "process", "label": "DNS Resolver", "category": "Name Resolution", "blurb": "Resolves domain names for clients", "tags": ["network", "dns", "resolver", "recursive", "domain name"] },
+    { "id": "network-vpn-gateway", "base": "process", "label": "VPN Gateway", "category": "Remote Access", "blurb": "Terminates tunnels between network peers", "tags": ["network", "edge", "vpn", "tunnel", "remote access", "site-to-site"] },
+    { "id": "network-bastion-host", "base": "process", "label": "Bastion Host", "category": "Remote Access", "blurb": "Entry point for administrative sessions", "tags": ["network", "edge", "bastion", "jump host", "jump box", "administration"] }
+  ]
+}

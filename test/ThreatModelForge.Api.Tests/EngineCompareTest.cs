@@ -228,6 +228,39 @@ namespace ThreatModelForge.Api.Tests
             Assert.AreEqual(original, JsonSerializer.Serialize(proposed));
         }
 
+        /// <summary>Review links a disposition to one decision without reporting rationale edits as a new detection.</summary>
+        [TestMethod]
+        public void CompareDecisionChangesByRegisterKey()
+        {
+            TmForgeModelDto baseline = ConnectedModel(300, "No");
+            string id = EngineService.DescribeAnalysis(baseline).Findings.Single(item => item.RuleId == "TM1023").ThreatId!;
+            TmForgeModelDto Reviewed(string rationale) => new TmForgeModelDto
+            {
+                Elements = baseline.Elements,
+                Flows = baseline.Flows,
+                Threats = new[] { new ThreatStateDto { Id = id, State = "Accepted", Justification = rationale } },
+            };
+
+            ModelCompareResultDto accepted = EngineService.Compare(new ModelCompareRequestDto { Baseline = baseline, Proposed = Reviewed("First"), IncludeDecisions = true }, null);
+            Assert.IsTrue(accepted.DecisionsAvailable == true);
+            Assert.AreEqual(id, accepted.Changes.Single(change => change.Kind == "reclassified").ThreatId);
+            ModelReviewChangeDto decision = accepted.Changes.Single(change => change.Section == "decisions");
+            Assert.AreEqual(id, decision.ThreatId);
+            CollectionAssert.Contains(decision.ProposedElementIds.ToArray(), "caller");
+            ModelCompareResultDto revision = EngineService.Compare(new ModelCompareRequestDto { Baseline = Reviewed("First"), Proposed = Reviewed("Second"), IncludeDecisions = true }, null);
+            ModelReviewChangeDto edited = revision.Changes.Single();
+            Assert.AreEqual(decision.Id, edited.Id);
+            Assert.AreEqual("modified", edited.Kind);
+            Assert.AreEqual("justification", edited.Properties.Single().Key);
+            Assert.AreEqual("First", edited.Properties.Single().From);
+            Assert.AreEqual("Second", edited.Properties.Single().To);
+
+            TmForgeModelDto saved = EngineService.ReadModel(EngineService.ExportTm7(Reviewed("First")), "tm7");
+            ModelCompareResultDto unchanged = EngineService.Compare(new ModelCompareRequestDto { Baseline = Reviewed("First"), Proposed = saved, IncludeDecisions = true }, null);
+            Assert.IsTrue(unchanged.DecisionsAvailable == true);
+            Assert.IsFalse(unchanged.Changes.Any(change => change.Section == "decisions"));
+        }
+
         /// <summary>Different spellings of the same identity must not produce false finding resolutions.</summary>
         [TestMethod]
         public void CompareDisclosesSourceIdentityRepresentationChanges()
@@ -266,6 +299,71 @@ namespace ThreatModelForge.Api.Tests
             Assert.IsTrue(result.Warnings.Any(warning => warning.Contains("metadata differs", StringComparison.Ordinal)));
             Assert.IsTrue(result.Warnings.Any(warning => warning.Contains("notes differ", StringComparison.Ordinal)));
             Assert.IsTrue(result.Warnings.Any(warning => warning.Contains("threat records differ", StringComparison.Ordinal)));
+        }
+
+        /// <summary>Decision identity is independent of order, names, rule availability and changed scope.</summary>
+        [TestMethod]
+        public void CompareMatchesManualThreatsAndNotesByIdentity()
+        {
+            TmForgeModelDto model = ConnectedModel(300, "No");
+            ThreatStateDto added = new ThreatStateDto { Id = "manual:added", Manual = true, Title = "Review", Category = "Privacy" };
+            ThreatStateDto removed = new ThreatStateDto { Id = "manual:removed", Manual = true, Title = "Review", Category = "Privacy" };
+            TmForgeModelDto baseline = new TmForgeModelDto
+            {
+                Elements = model.Elements,
+                Flows = model.Flows,
+                Notes = new[] { new Note { Id = 4, Message = "Before" }, new Note { Id = 5, Message = "Stable" } },
+                Threats = new[]
+                {
+                    removed,
+                    new ThreatStateDto { Id = "manual:shared", Manual = true, Title = "Review", Category = "Privacy", ElementIds = new[] { "request" }, Priority = "Low" },
+                },
+            };
+            TmForgeModelDto proposed = new TmForgeModelDto
+            {
+                Elements = model.Elements,
+                Flows = model.Flows,
+                Analysis = new TmForgeAnalysisDto { ExpectedPacks = new[] { new ExpectedRulePackDto { Id = "missing", Fingerprint = "sha256:missing" } } },
+                Notes = new[] { new Note { Id = 5, Message = "Stable" }, new Note { Id = 4, Message = "After" } },
+                Threats = new[]
+                {
+                    new ThreatStateDto { Id = "manual:shared", Manual = true, Title = "Revised", Category = "Privacy", ElementIds = new[] { "api" }, Priority = "High", Mitigation = "Follow up" },
+                    added,
+                },
+            };
+            ModelCompareRequestDto request = new ModelCompareRequestDto { Baseline = baseline, Proposed = proposed, IncludeDecisions = true };
+            ModelCompareResultDto result = EngineService.Compare(request, null);
+
+            Assert.IsTrue(result.Success);
+            Assert.IsFalse(result.FindingsAvailable);
+            Assert.IsTrue(result.DecisionsAvailable == true);
+            Assert.HasCount(4, result.Changes);
+            Assert.IsTrue(result.Changes.All(change => change.Section == "decisions"));
+            Assert.AreEqual("added", result.Changes.Single(change => change.ThreatId == added.Id).Kind);
+            Assert.AreEqual("removed", result.Changes.Single(change => change.ThreatId == removed.Id).Kind);
+            ModelReviewChangeDto edited = result.Changes.Single(change => change.ThreatId == "manual:shared");
+            CollectionAssert.AreEquivalent(new[] { "title", "priority", "mitigation", "scope" }, edited.Properties.Select(field => field.Key).ToArray());
+            CollectionAssert.AreEquivalent(new[] { "caller", "api", "request" }, edited.BaselineElementIds.ToArray());
+            CollectionAssert.AreEqual(new[] { "api" }, edited.ProposedElementIds.ToArray());
+            Assert.AreEqual("After", result.Changes.Single(change => change.Id == "decision:note:4").Properties.Single().To);
+            Assert.AreEqual(JsonSerializer.Serialize(result), JsonSerializer.Serialize(EngineService.Compare(request, null)));
+        }
+
+        /// <summary>Rejects ambiguous decisions instead of choosing a duplicate record or reporting an empty delta.</summary>
+        [TestMethod]
+        public void CompareRefusesAmbiguousDecisionIdentities()
+        {
+            foreach (TmForgeModelDto proposed in new[]
+            {
+                new TmForgeModelDto { Notes = new[] { new Note { Id = 3 }, new Note { Id = 3 } } },
+                new TmForgeModelDto { Threats = new[] { new ThreatStateDto { Id = "manual:A", Manual = true }, new ThreatStateDto { Id = "manual:a", Manual = true } } },
+            })
+            {
+                ModelCompareResultDto result = EngineService.Compare(new ModelCompareRequestDto { Baseline = Model("API"), Proposed = proposed, IncludeDecisions = true }, null);
+                Assert.IsFalse(result.Success);
+                Assert.HasCount(0, result.Changes);
+                Assert.AreEqual("compare.ambiguous-decision", result.Diagnostics.Single().Code);
+            }
         }
 
         /// <summary>Missing and excessive inputs fail without partial results; names never substitute for identity.</summary>

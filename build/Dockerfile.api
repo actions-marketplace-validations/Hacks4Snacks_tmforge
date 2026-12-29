@@ -26,6 +26,7 @@ ARG NPM_REGISTRY=https://registry.npmjs.org/
 COPY src/ThreatModelForge.Studio/package.json src/ThreatModelForge.Studio/package-lock.json ./
 RUN npm config set registry "${NPM_REGISTRY}" && npm ci
 COPY src/ThreatModelForge.Studio/ ./
+COPY examples/webshop.manifest.json /examples/webshop.manifest.json
 RUN npm run build
 
 # publish the API (.NET)

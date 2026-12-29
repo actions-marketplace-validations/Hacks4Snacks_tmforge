@@ -301,6 +301,12 @@ namespace ThreatModelForge.Engine
                     DiagramElementHelper.SetName(boundaryEntity, boundary.Name!);
                 }
 
+                if (boundaryEntity != null && boundary.Props != null &&
+                    !AuthoringSupport.TryApplyProperties(boundaryEntity, ToAssignments(boundary.Props), null, force, out error, out _))
+                {
+                    return false;
+                }
+
                 if (!string.IsNullOrEmpty(boundary.Alias))
                 {
                     if (!TryAssignAlias(surface, id, boundary.Alias!, aliasIds, out _, out error))
@@ -464,14 +470,11 @@ namespace ThreatModelForge.Engine
                 return false;
             }
 
-            // Shapes go exactly where the manifest asks, but a flow's label has no coordinates to
-            // declare: the tool draws it on the connector, so two flows between one pair of elements
-            // print their names on the same spot and a long name runs across whatever it passes over.
-            // Placing the labels is therefore the builder's job, not the author's. It moves only the
-            // curve handles, which nothing in the analysis reads.
+            // The manifest owns the boxes. The native curve handle determines both
+            // the visible route and its label, without changing analyzer endpoints.
             foreach (PageContext page in pageOrder)
             {
-                DiagramLabels.Deconflict(page.Surface);
+                LayoutOperations.RouteConnectors(page.Surface);
             }
 
             summary = new ManifestSummary(boundaries.Count, elements.Count, flows.Count);
@@ -534,6 +537,7 @@ namespace ThreatModelForge.Engine
                     IReadOnlyDictionary<string, string> props = DiagramElementHelper.GetCustomProperties(entity);
                     string? alias = props.TryGetValue(AuthoringSupport.AliasPropertyName, out string? a) ? a : null;
                     string name = DiagramElementHelper.GetName(entity);
+                    Dictionary<string, string> userProps = FilterProps(props);
                     if (entity is BorderBoundary)
                     {
                         (int? bx, int? by, int? bw, int? bh) = GeometryOf(entity, includeGeometry);
@@ -542,6 +546,7 @@ namespace ThreatModelForge.Engine
                             Alias = alias,
                             Name = NullIfEmpty(name),
                             Page = pageRef,
+                            Props = userProps.Count > 0 ? userProps : null,
                             X = bx,
                             Y = by,
                             Width = bw,
@@ -550,7 +555,6 @@ namespace ThreatModelForge.Engine
                         continue;
                     }
 
-                    Dictionary<string, string> userProps = FilterProps(props);
                     (int? ex, int? ey, int? ew, int? eh) = GeometryOf(entity, includeGeometry);
                     elements.Add(new ManifestElement
                     {

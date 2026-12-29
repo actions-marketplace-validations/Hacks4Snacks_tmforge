@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_SIZE } from './mapping';
+import { DEFAULT_NODE_SIZE, flowLaneOffsets, insertWaypoint, laneMidpoint, polylineMidpoint } from './mapping';
 import type { LayoutElement } from './engineClient';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
@@ -12,8 +12,11 @@ import type { DfdEdge, DfdKind, DfdNode } from './types';
  */
 
 /** Label font — mirrors `.dfd-node` (13px / 600) over the app's system font stack, for measurement. */
-const LABEL_FONT =
-  "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const LABEL_FONT = '600 13px';
+
+function diagramFont(size: string) {
+  return `${size} ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`;
+}
 
 /** Rendered line box of one wrapped label line (13px × 1.2 line-height). */
 const LINE_HEIGHT = 16;
@@ -67,7 +70,7 @@ function context(): CanvasRenderingContext2D | null {
     try {
       measureCtx = document.createElement('canvas').getContext('2d') ?? null;
       if (measureCtx) {
-        measureCtx.font = LABEL_FONT;
+        measureCtx.font = diagramFont(LABEL_FONT);
       }
     } catch {
       measureCtx = null;
@@ -87,8 +90,7 @@ export function textWidth(text: string): number {
 }
 
 /** Edge-label font — mirrors `.edge-label` (11px / 600); flow labels are measured to size their pills. */
-const EDGE_LABEL_FONT =
-  "600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const EDGE_LABEL_FONT = '600 11px';
 
 let edgeMeasureCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -98,7 +100,7 @@ function edgeContext(): CanvasRenderingContext2D | null {
     try {
       edgeMeasureCtx = document.createElement('canvas').getContext('2d') ?? null;
       if (edgeMeasureCtx) {
-        edgeMeasureCtx.font = EDGE_LABEL_FONT;
+        edgeMeasureCtx.font = diagramFont(EDGE_LABEL_FONT);
       }
     } catch {
       edgeMeasureCtx = null;
@@ -118,8 +120,7 @@ export function edgeLabelWidth(text: string): number {
 }
 
 /** Boundary-title font — mirrors `.dfd-boundary-label` (12px / 700). */
-const BOUNDARY_LABEL_FONT =
-  "700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const BOUNDARY_LABEL_FONT = '700 12px';
 
 let boundaryMeasureCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -129,7 +130,7 @@ function boundaryContext(): CanvasRenderingContext2D | null {
     try {
       boundaryMeasureCtx = document.createElement('canvas').getContext('2d') ?? null;
       if (boundaryMeasureCtx) {
-        boundaryMeasureCtx.font = BOUNDARY_LABEL_FONT;
+        boundaryMeasureCtx.font = diagramFont(BOUNDARY_LABEL_FONT);
       }
     } catch {
       boundaryMeasureCtx = null;
@@ -261,8 +262,8 @@ export function applyLayoutGeometry(nodes: DfdNode[], elements: LayoutElement[])
 }
 
 /** Presentation-only cleanup, safe on import and offline: no shape or boundary geometry changes. */
-export function tidyLabels(nodes: DfdNode[], edges: DfdEdge[]): { nodes: DfdNode[]; edges: DfdEdge[] } {
-  return { nodes, edges: deconflictEdgeLabels(nodes, routeEdges(nodes, edges)) };
+export function tidyLabels(nodes: DfdNode[], edges: DfdEdge[], origin: 'tidy' | 'preview' = 'tidy'): { nodes: DfdNode[]; edges: DfdEdge[] } {
+  return { nodes, edges: deconflictEdgeLabels(nodes, routeEdges(nodes, edges), origin) };
 }
 
 export type FitMode = 'grow' | 'exact';
@@ -377,6 +378,7 @@ const LABEL_ITERS = 60;
  */
 const BOUNDARY_TITLE_LEFT = 12;
 const BOUNDARY_TITLE_TOP = 8;
+const BOUNDARY_BUTTON_SPACE = 30;
 const BOUNDARY_TITLE_PAD_X = 7;
 const BOUNDARY_TITLE_PAD_Y = 1;
 const BOUNDARY_TITLE_LINE_H = 15;
@@ -389,7 +391,7 @@ const BOUNDARY_TITLE_GAP = 10;
  * top of a boundary ends up covering the boundary's own name.
  */
 export function boundaryTitleRect(region: Rect, label: string): Rect {
-  const available = Math.max(1, region.w - BOUNDARY_TITLE_LEFT - 2);
+  const available = Math.max(1, region.w - BOUNDARY_TITLE_LEFT - 2 - BOUNDARY_BUTTON_SPACE);
   const content = Math.max(1, available - BOUNDARY_TITLE_PAD_X * 2);
   const lines = wrapWords(label || ' ', content, boundaryLabelWidth);
   return {
@@ -410,14 +412,29 @@ interface LabelBox {
   cy: number;
   w: number;
   h: number;
+  region?: Rect;
 }
 
 interface LabelObstacle extends Rect {
   id: string;
 }
 
-/** The midpoint of a flow's routed path — its two ports, or the node centres when it is unrouted. */
-function labelAnchor(edge: DfdEdge, source: Rect, target: Rect): { x: number; y: number } {
+export function nextRouteWaypoints(edge: DfdEdge, source: Rect, target: Rect, lane?: number) {
+  const start = handlePoint(source, edge.sourceHandle && isSide(edge.sourceHandle) ? edge.sourceHandle : 't');
+  const end = handlePoint(target, edge.targetHandle && isSide(edge.targetHandle) ? edge.targetHandle : 't');
+  const points = edge.data?.waypoints ?? [];
+  const bend = edge.data?.bendOffset;
+  const middle = bend ? { x: (start.x + end.x) / 2 + bend.x, y: (start.y + end.y) / 2 + bend.y }
+    : start.x === end.x && start.y === end.y ? { x: start.x + 48, y: start.y - 48 } : laneMidpoint(start.x, start.y, end.x, end.y, lane);
+  return insertWaypoint(start, end, points, points.length ? undefined : middle);
+}
+
+/** The midpoint of a flow's routed path, or the node centres when it is unrouted. */
+function labelAnchor(edge: DfdEdge, source: Rect, target: Rect, lane?: number): { x: number; y: number } {
+  if (edge.data?.waypoints?.length) return polylineMidpoint([
+    handlePoint(source, edge.sourceHandle && isSide(edge.sourceHandle) ? edge.sourceHandle : 't'), ...edge.data.waypoints,
+    handlePoint(target, edge.targetHandle && isSide(edge.targetHandle) ? edge.targetHandle : 't'),
+  ]);
   const sp =
     typeof edge.sourceHandle === 'string' && isSide(edge.sourceHandle)
       ? handlePoint(source, edge.sourceHandle)
@@ -426,7 +443,9 @@ function labelAnchor(edge: DfdEdge, source: Rect, target: Rect): { x: number; y:
     typeof edge.targetHandle === 'string' && isSide(edge.targetHandle)
       ? handlePoint(target, edge.targetHandle)
       : { x: target.x + target.w / 2, y: target.y + target.h / 2 };
-  return { x: (sp.x + tp.x) / 2, y: (sp.y + tp.y) / 2 };
+  const bend = edge.data?.bendOffset;
+  return bend ? { x: (sp.x + tp.x) / 2 + bend.x, y: (sp.y + tp.y) / 2 + bend.y }
+    : laneMidpoint(sp.x, sp.y, tp.x, tp.y, lane);
 }
 
 /** Overlap of two axis ranges (start + length each), or a value ≤ 0 when they are disjoint. */
@@ -471,10 +490,10 @@ function rectsOverlap(a: Rect, b: Rect, gap = 0): boolean {
 }
 
 /** Candidate offsets around a preferred label centre, ordered nearest-first with vertical bias. */
-function labelCandidates(label: LabelBox): { x: number; y: number }[] {
+function* labelCandidates(label: LabelBox) {
   const stepX = 32;
   const stepY = Math.max(24, Math.ceil(label.h + LABEL_GAP));
-  const candidates = [{ x: 0, y: 0 }];
+  yield { x: 0, y: 0 };
   for (let ring = 1; ring <= 32; ring += 1) {
     const current: { x: number; y: number }[] = [];
     for (let gx = -ring; gx <= ring; gx += 1) {
@@ -490,9 +509,8 @@ function labelCandidates(label: LabelBox): { x: number; y: number }[] {
       const bc = Math.hypot(b.x * 1.2, b.y);
       return ac - bc || Math.abs(a.x) - Math.abs(b.x) || a.y - b.y || a.x - b.x;
     });
-    candidates.push(...current);
+    yield* current;
   }
-  return candidates;
 }
 
 /**
@@ -505,7 +523,7 @@ function labelCandidates(label: LabelBox): { x: number; y: number }[] {
  * prefer vertical movement but can move horizontally out of dense object corridors. Repeated runs
  * are stable.
  */
-export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdge[] {
+export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin: 'tidy' | 'preview' = 'tidy', measured?: ReadonlyMap<string, Rect>): DfdEdge[] {
   const rects = new Map<string, Rect>();
   for (const n of nodes) {
     rects.set(n.id, rectOf(n));
@@ -513,8 +531,22 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
 
   // Components are fixed obstacles. A boundary's interior legitimately contains labels, but its
   // title strip does not, so reserve only the title rather than the whole region.
-  const obstacles = labelObstacles(nodes);
+  const obstacles: Rect[] = labelObstacles(nodes);
+  const regions = measured ? nodes.filter(node => node.type === 'boundary').map(rectOf)
+    .sort((first, second) => first.w * first.h - second.w * second.h) : [];
+  for (const region of regions) {
+    obstacles.push({ ...region, h: 2 }, { ...region, y: region.y + region.h - 2, h: 2 },
+      { ...region, w: 2 }, { ...region, x: region.x + region.w - 2, w: 2 });
+  }
+  const within = (region: Rect, box: Rect) => box.x >= region.x && box.x + box.w <= region.x + region.w
+    && box.y >= region.y && box.y + box.h <= region.y + region.h;
   const movable: LabelBox[] = [];
+  const lanes = flowLaneOffsets(edges);
+  const fixedOffset = (edge: DfdEdge) => {
+    const offset = edge.data?.labelOffset, source = edge.data?.labelOffsetOrigin;
+    if (origin === 'preview' && source !== 'preview' && (offset || edge.data?.labelAnchor != null)) return offset ?? { x: 0, y: 0 };
+    return offset && (offset.x !== 0 || offset.y !== 0) && !source ? offset : undefined;
+  };
 
   for (const e of edges) {
     const s = rects.get(e.source);
@@ -522,14 +554,13 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
     if (!s || !t) {
       continue;
     }
-    const anchor = labelAnchor(e, s, t);
+    const bounds = measured?.get(e.id);
+    const anchor = bounds ? { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 } : labelAnchor(e, s, t, lanes.get(e.id));
     const text = typeof e.label === 'string' && e.label ? e.label : 'data flow';
-    const box = edgeLabelBox(text);
-    const off = e.data?.labelOffset;
-    if (off && (off.x !== 0 || off.y !== 0) && !e.data?.autoLabelOffset) {
-      // Author-placed: never move it, but keep it as an obstacle the auto-placed labels avoid.
+    const box = bounds ?? edgeLabelBox(text);
+    const off = fixedOffset(e);
+    if (off) {
       obstacles.push({
-        id: `manual:${e.id}`,
         x: anchor.x + off.x - box.w / 2,
         y: anchor.y + off.y - box.h / 2,
         w: box.w,
@@ -539,6 +570,7 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
     }
     movable.push({
       id: e.id,
+      region: regions.find(region => within(region, s) && within(region, t)),
       anchorX: anchor.x,
       anchorY: anchor.y,
       cx: anchor.x,
@@ -586,7 +618,9 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
     const preferredX = label.cx;
     const preferredY = label.cy;
     let chosen = { x: preferredX, y: preferredY };
+    let fallback: typeof chosen | undefined;
     for (const offset of labelCandidates(label)) {
+      if (fallback && Math.max(Math.abs(offset.x), Math.abs(offset.y)) > 160) break;
       const x = preferredX + offset.x;
       const y = preferredY + offset.y;
       const candidate = labelRect(label, x, y);
@@ -594,12 +628,17 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
         obstacles.every((obstacle) => !rectsOverlap(candidate, obstacle, LABEL_GAP))
         && placed.every((other) => !rectsOverlap(candidate, other, LABEL_GAP))
       ) {
+        if (label.region && !within(label.region, candidate)) {
+          fallback ??= { x, y };
+          continue;
+        }
         chosen = { x, y };
+        fallback = undefined;
         break;
       }
     }
-    label.cx = chosen.x;
-    label.cy = chosen.y;
+    label.cx = (fallback ?? chosen).x;
+    label.cy = (fallback ?? chosen).y;
     placed.push(labelRect(label));
   }
 
@@ -613,25 +652,24 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
 
   return edges.map((e) => {
     const off = e.data?.labelOffset;
-    const manual = Boolean(off && (off.x !== 0 || off.y !== 0) && !e.data?.autoLabelOffset);
-    if (manual) {
+    if (fixedOffset(e)) {
       return e;
     }
     const next = offsets.get(e.id) ?? { x: 0, y: 0 };
     const cur = off ?? { x: 0, y: 0 };
     if (next.x === 0 && next.y === 0) {
-      if (!e.data?.autoLabelOffset && cur.x === 0 && cur.y === 0) {
+      if (!e.data?.labelOffsetOrigin && cur.x === 0 && cur.y === 0) {
         return e;
       }
       const data = { ...e.data };
       delete data.labelOffset;
-      delete data.autoLabelOffset;
+      delete data.labelOffsetOrigin;
       return { ...e, data };
     }
     if (cur.x === next.x && cur.y === next.y) {
-      return e.data?.autoLabelOffset ? e : { ...e, data: { ...e.data, autoLabelOffset: true } };
+      return e.data?.labelOffsetOrigin === origin ? e : { ...e, data: { ...e.data, labelOffsetOrigin: origin } };
     }
-    return { ...e, data: { ...e.data, labelOffset: next, autoLabelOffset: true } };
+    return { ...e, data: { ...e.data, labelOffset: next, labelOffsetOrigin: origin } };
   });
 }
 
@@ -643,13 +681,14 @@ export function findEdgeLabelObjectOverlaps(
   const rects = new Map(nodes.map((node) => [node.id, rectOf(node)]));
   const obstacles = labelObstacles(nodes);
   const overlaps: { edgeId: string; obstacleId: string }[] = [];
+  const lanes = flowLaneOffsets(edges);
   for (const edge of edges) {
     const source = rects.get(edge.source);
     const target = rects.get(edge.target);
     if (!source || !target) {
       continue;
     }
-    const anchor = labelAnchor(edge, source, target);
+    const anchor = labelAnchor(edge, source, target, lanes.get(edge.id));
     const offset = edge.data?.labelOffset ?? { x: 0, y: 0 };
     const size = edgeLabelBox(typeof edge.label === 'string' && edge.label ? edge.label : 'data flow');
     const box: Rect = {
@@ -747,6 +786,36 @@ export function declaredBoundary(node: DfdNode): string | undefined {
   return typeof reference === 'string' ? reference : undefined;
 }
 
+export function boundaryParents(boundaries: DfdNode[], strict = false): Map<string, string> {
+  const regions = boundaries.map(boundary => ({ id: boundary.id, rect: rectOf(boundary) }))
+    .sort((left, right) => left.rect.w * left.rect.h - right.rect.w * right.rect.h || left.id.localeCompare(right.id));
+  const parents = new Map<string, string>();
+  for (const boundary of boundaries) {
+    const declared = resolveBoundary(boundaries, declaredBoundary(boundary));
+    const current = rectOf(boundary);
+    const parent = declared && declared.id !== boundary.id ? declared : regions.find(({ rect }) =>
+      rect.w * rect.h > current.w * current.h && containsRect(rect, current));
+    if (parent) parents.set(boundary.id, parent.id);
+  }
+  const checked = new Set<string>();
+  for (const boundary of boundaries) {
+    const path = new Set<string>();
+    let current: string | undefined = boundary.id;
+    while (current !== undefined && !checked.has(current)) {
+      if (path.has(current)) {
+        if (strict) throw new Error('Tidy cannot resolve cyclic boundary membership. No changes were made.');
+        const chain = [...path];
+        for (const id of chain.slice(chain.indexOf(current))) parents.delete(id);
+        break;
+      }
+      path.add(current);
+      current = parents.get(current);
+    }
+    for (const id of path) checked.add(id);
+  }
+  return parents;
+}
+
 /**
  * Separates overlapping component nodes and peer trust boundaries. Components are assigned by their
  * authored Boundary property first, then by the smallest region containing their centre. A boundary
@@ -837,36 +906,7 @@ export function separateNodes(nodes: DfdNode[]): DfdNode[] {
 
   const boundaryPos = new Map(boundaryRects.map((b) => [b.id, { ...b.r }]));
 
-  // Build an intentional boundary hierarchy from explicit metadata, or from strict geometric
-  // containment when metadata is absent. Partially intersecting boundaries remain peers.
-  const parentOf = new Map<string, string | null>();
-  for (const boundary of boundaries) {
-    const declared = resolveBoundary(boundaries, declaredBoundary(boundary));
-    if (declared && declared.id !== boundary.id) {
-      parentOf.set(boundary.id, declared.id);
-      continue;
-    }
-    const current = boundaryPos.get(boundary.id)!;
-    const currentArea = current.w * current.h;
-    const parent = boundaryRects
-      .filter((candidate) => candidate.id !== boundary.id
-        && candidate.r.w * candidate.r.h > currentArea
-        && containsRect(candidate.r, current))
-      .sort((a, b) => a.r.w * a.r.h - b.r.w * b.r.h || a.id.localeCompare(b.id))[0];
-    parentOf.set(boundary.id, parent?.id ?? null);
-  }
-
-  for (const boundary of boundaries) {
-    const visited = new Set<string>();
-    let current: string | null = boundary.id;
-    while (current !== null) {
-      if (visited.has(current)) {
-        throw new Error('Tidy cannot resolve cyclic boundary membership. No changes were made.');
-      }
-      visited.add(current);
-      current = parentOf.get(current) ?? null;
-    }
-  }
+  const parentOf = boundaryParents(boundaries, true);
 
   const childrenOf = new Map<string | null, string[]>();
   for (const boundary of boundaries) {

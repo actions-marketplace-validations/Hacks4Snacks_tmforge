@@ -3,17 +3,46 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EngineWorker, MAX_DOCUMENT_BYTES } from './engine';
-import { StudioEditors } from './studio';
+import type { StudioEditors } from './studio';
 
 interface ModelInput { uri?: string }
 interface CreateInput { manifest: Record<string, unknown>; name?: string }
 interface UpdateInput extends ModelInput { uri: string; revision: string; model: Record<string, unknown> }
 type CatalogSection = 'manifest' | 'stencils' | 'properties' | 'rules' | 'formats';
 
+export function copilotEnabled(): boolean {
+	return vscode.workspace.isTrusted && vscode.workspace.getConfiguration('tmforge').get('copilot.enabled', true);
+}
+
 function checkpoint(token: vscode.CancellationToken): void {
 	if (token.isCancellationRequested) throw new vscode.CancellationError();
 	if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before using tmforge tools.');
-	if (!vscode.workspace.getConfiguration('tmforge').get('copilot.enabled', true)) throw new Error('tmforge Copilot integration is disabled.');
+	if (!copilotEnabled()) throw new Error('tmforge Copilot integration is disabled.');
+}
+
+export async function askCopilot(document: vscode.TextDocument, params: Record<string, unknown>, token: vscode.CancellationToken,
+	send: (text: string) => void, models: Pick<typeof vscode.lm, 'selectChatModels'> = vscode.lm): Promise<void> {
+	const ensureCurrent = () => {
+		checkpoint(token);
+		if (document.isClosed || document.version !== params.version) throw new Error('The document changed. Ask again with the current selection.');
+	};
+	ensureCurrent();
+	if (typeof params.prompt !== 'string' || !params.prompt.trim() || Buffer.byteLength(params.prompt) > 65536) throw new Error('Copilot requests must be between 1 byte and 64 KiB.');
+	const [model] = await models.selectChatModels({ vendor: 'copilot' });
+	ensureCurrent();
+	if (!model) throw new Error('No GitHub Copilot model is available. Check Copilot access and sign in to GitHub in VS Code.');
+	const message = vscode.LanguageModelChatMessage.User(params.prompt);
+	if (await model.countTokens(message, token) > model.maxInputTokens) throw new Error('Reduce the selected context for this Copilot model.');
+	ensureCurrent();
+	const response = await model.sendRequest([message], { justification: 'Answer your Studio request using the context you chose to share.' }, token);
+	let bytes = 0;
+	for await (const text of response.text) {
+		ensureCurrent();
+		bytes += Buffer.byteLength(text);
+		if (bytes > 65536) throw new Error('Copilot reply exceeded 64 KiB. Ask a narrower question.');
+		if (text) send(text);
+	}
+	ensureCurrent();
 }
 
 function reference(document: vscode.TextDocument) {

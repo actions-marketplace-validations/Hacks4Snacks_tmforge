@@ -3,6 +3,7 @@ namespace ThreatModelForge.Cli
     using System;
     using System.IO;
     using System.Text.Json;
+    using ThreatModelForge.Analysis;
     using ThreatModelForge.Engine;
     using ThreatModelForge.Formats;
     using ThreatModelForge.Model;
@@ -28,7 +29,7 @@ namespace ThreatModelForge.Cli
                 return 1;
             }
 
-            CliArgs parsed = CliArgs.Parse(args, new[] { "out", "format" }, new[] { "force", "dry-run" });
+            CliArgs parsed = CliArgs.Parse(args, new[] { "out", "format", "workflow-ledger" }, new[] { "force", "dry-run" });
             if (parsed.Help)
             {
                 PrintUsage();
@@ -86,7 +87,26 @@ namespace ThreatModelForge.Cli
                 return 1;
             }
 
-            if (!dryRun)
+            if (parsed.Get("workflow-ledger") is string ledger)
+            {
+                string destination = Path.GetFullPath(outputPath);
+                if (format is not Tm7Format || string.Equals(destination, Path.GetFullPath(ledger), StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(destination, Path.GetFullPath(input!), StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine("--workflow-ledger requires a native output distinct from the ledger and manifest.");
+                    return 1;
+                }
+
+                Tm7ExportPreparer.Prepare(model);
+                using MemoryStream native = new MemoryStream();
+                format.Write(model, native);
+                byte[] embedded = WorkflowGuideImport.Embed(native.ToArray(), ImportWorkflowsCommand.ReadBounded(ledger));
+                if (!dryRun)
+                {
+                    AuthoringSupport.WriteAtomically(outputPath, stream => stream.Write(embedded));
+                }
+            }
+            else if (!dryRun)
             {
                 AuthoringSupport.Save(model, outputPath, format);
             }
@@ -119,7 +139,7 @@ namespace ThreatModelForge.Cli
         {
             Console.Error.WriteLine("Build a model from a declarative JSON manifest (all-or-nothing).");
             Console.Error.WriteLine("Usage:");
-            Console.Error.WriteLine("  tmforge apply <manifest.json> [--out <model>] [--format <id>] [--force] [--dry-run] [--json]");
+            Console.Error.WriteLine("  tmforge apply <manifest.json> [--out <model>] [--format <id>] [--workflow-ledger <analysis.json>] [--force] [--dry-run] [--json]");
             Console.Error.WriteLine();
             Console.Error.WriteLine("The output defaults to the manifest path with a .tm7 extension; --out or --format override it.");
             Console.Error.WriteLine("--dry-run validates the manifest without writing; --force stores unknown property values.");

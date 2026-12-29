@@ -49,6 +49,72 @@ function otherProcess(id: string, properties: Record<string, string> = {}): DfdN
   return { id, type: 'process', position: { x: 0, y: 0 }, data: { label: id, properties } };
 }
 
+describe('Inspector review context', () => {
+  it('offers boundary colors, resets to automatic and excludes self and descendants as parents', () => {
+    const callbacks = handlers();
+    const boundary = { ...processNode({ BoundaryColor: 'teal' }), type: 'boundary' as const };
+    const child = { ...boundary, id: 'child', data: { label: 'Inner', properties: { Boundary: 'n1' } } };
+    const peer = { ...boundary, id: 'peer', data: { label: 'Platform' } };
+    render(<Inspector nodes={[boundary]} boundaries={[child, peer, boundary]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    expect(screen.getByRole('button', { name: 'teal' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByLabelText('BoundaryColor')).toBeNull();
+    const parents = screen.getByLabelText('Parent boundary');
+    expect(within(parents).getAllByRole('option').map(option => option.textContent)).toEqual(['Automatic (containment)', 'Platform']);
+    fireEvent.change(parents, { target: { value: 'peer' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1'], 'Boundary', 'peer');
+    fireEvent.click(screen.getByRole('button', { name: 'violet' }));
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1'], 'BoundaryColor', 'violet');
+    fireEvent.click(screen.getByRole('button', { name: 'Automatic color' }));
+    expect(callbacks.onRemoveNodeProperty).toHaveBeenCalledWith(['n1'], 'BoundaryColor');
+    expect(callbacks.onBeginNameEdit).toHaveBeenCalledTimes(3);
+  });
+
+  it('edits a service group across a selection without changing its boundaries', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[processNode({ ServiceGroup: 'Core' }), otherProcess('n2')]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    const field = screen.getByLabelText('Service group');
+    expect(field).toHaveAttribute('placeholder', '(mixed)');
+    fireEvent.change(field, { target: { value: 'API' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1', 'n2'], 'ServiceGroup', 'API');
+    expect(callbacks.onBeginNameEdit).toHaveBeenCalledOnce();
+  });
+
+  it('edits an existing flow annotation once without duplicating it among custom or schema fields', () => {
+    const callbacks = handlers();
+    const schema = [...SCHEMA, { appliesTo: 'flow', name: 'ReviewContext', kind: 'string', values: [], default: '' }];
+    render(<Inspector nodes={[]} edges={[edge({ ReviewContext: 'Keep an audit trail.' })]} stencils={[]} propertySchema={schema} {...callbacks} />);
+    const field = screen.getByRole('textbox', { name: 'Review context' });
+    expect(field).toHaveValue('Keep an audit trail.');
+    expect(screen.queryByLabelText('ReviewContext')).not.toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'What: record the event.\nWhy: reconstruct changes.' } });
+    expect(callbacks.onSetEdgeProperty).toHaveBeenLastCalledWith(['f1'], 'ReviewContext', 'What: record the event.\nWhy: reconstruct changes.');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(callbacks.onSetEdgeProperty).toHaveBeenLastCalledWith(['f1'], 'ReviewContext', '');
+    expect(callbacks.onBeginNameEdit).toHaveBeenCalledOnce();
+  });
+
+  it('removes boundary context offline and reserves its key', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[{ ...processNode({ ReviewContext: 'Tenant authority ends here.' }), type: 'boundary' }]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    const field = screen.getByPlaceholderText('What trust assumption changes here?');
+    expect(field).toHaveValue('Tenant authority ends here.');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(callbacks.onRemoveNodeProperty).toHaveBeenCalledWith(['n1'], 'ReviewContext');
+    fireEvent.change(screen.getByLabelText('Custom property name'), { target: { value: ' reviewcontext ' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+  });
+
+  it('leaves mixed component explanations alone until explicitly edited', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[processNode({ ReviewContext: 'Authorizes orders.' }), otherProcess('n2')]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    const field = screen.getByLabelText('Review context');
+    expect(field).toHaveAttribute('placeholder', '(mixed)');
+    expect(callbacks.onSetNodeProperty).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'Verifies order ownership.' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1', 'n2'], 'ReviewContext', 'Verifies order ownership.');
+  });
+});
+
 describe('Inspector model notes', () => {
   it('closes the narrow-screen notes panel without changing notes', () => {
     const onChangeNotes = vi.fn();
@@ -153,6 +219,19 @@ describe('Inspector — data flow', () => {
 });
 
 describe('Inspector — element', () => {
+  it('displays a stored noncanonical value and prevents custom keys from shadowing typed fields', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[processNode({ AuthenticationScheme: 'Vendor identity' })]} edges={[]} stencils={[]} propertySchema={SCHEMA} {...callbacks} />);
+    const scheme = screen.getByLabelText('AuthenticationScheme');
+    expect(scheme).toHaveValue('Vendor identity');
+    expect(within(scheme).getByRole('option', { name: 'Vendor identity (unrecognized)' })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('key'), { target: { value: ' authenticationscheme ' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+    expect(callbacks.onSetNodeProperty).not.toHaveBeenCalled();
+    fireEvent.change(scheme, { target: { value: 'OAuth' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1'], 'AuthenticationScheme', 'OAuth');
+  });
+
   it('renders the selected kind\'s schema controls and writes via onSetNodeProperty', () => {
     const h = handlers();
     render(<Inspector nodes={[processNode()]} edges={[]} stencils={[]} propertySchema={SCHEMA} {...h} />);

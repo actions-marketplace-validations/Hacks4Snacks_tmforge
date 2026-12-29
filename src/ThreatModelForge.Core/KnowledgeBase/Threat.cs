@@ -41,6 +41,9 @@ namespace ThreatModelForge.KnowledgeBase
         Namespace = "http://schemas.datacontract.org/2004/07/ThreatModeling.KnowledgeBase")]
     public class Threat
     {
+        /// <summary>The hidden MTMT property holding tmforge's stable register ID.</summary>
+        public const string RegisterIdProperty = "tmforge:registerId";
+
         /// <summary>Gets or sets the numeric identifier.</summary>
         [DataMember(Name = "Id")]
         public int Id { get; set; }
@@ -120,5 +123,51 @@ namespace ThreatModelForge.KnowledgeBase
         /// <summary>Gets or sets the bag of extra properties.</summary>
         [DataMember(Name = "Properties")]
         public Dictionary<string, string>? Properties { get; set; }
+
+        /// <summary>Gets the dictionary key MTMT computes for this threat on its analysis dashboard.</summary>
+        internal string NativeKey => this.TypeId + this.SourceGuid + this.FlowGuid + this.TargetGuid;
+
+        /// <summary>Gets the interaction shared by every native threat on the same connection.</summary>
+        internal string NativeInteractionKey => $"{this.SourceGuid}:{this.FlowGuid}:{this.TargetGuid}";
+
+        /// <summary>Gets the tmforge identity carried through a native MTMT save, if present.</summary>
+        internal string? RegisterId => this.Properties != null && this.Properties.TryGetValue(RegisterIdProperty, out string? id) && this.IsRegisterId(id) ? id : null;
+
+        /// <summary>Retains the tmforge register ID when projecting a threat into MTMT's interaction-based identity.</summary>
+        /// <param name="id">The logical register key.</param>
+        public void PrepareNativeIdentity(string id)
+        {
+            if (!this.IsRegisterId(id))
+            {
+                return;
+            }
+
+            if (ManualThreatId.IsManual(id) && string.IsNullOrEmpty(this.TypeId))
+            {
+                this.TypeId = ManualThreatId.ToNativeTypeId(id);
+            }
+
+            this.Properties ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            this.Properties[RegisterIdProperty] = id;
+        }
+
+        /// <summary>Projects the interaction key without mutating the live threat register.</summary>
+        /// <param name="id">The logical register key.</param>
+        /// <returns>The native projection, or the original threat if its interaction ID is foreign.</returns>
+        internal Threat ForNativeInteraction(string id)
+        {
+            if (!string.IsNullOrEmpty(this.InteractionKey) && !string.Equals(this.InteractionKey, id, StringComparison.OrdinalIgnoreCase))
+            {
+                return this;
+            }
+
+            Threat native = (Threat)this.MemberwiseClone();
+            native.InteractionKey = this.NativeInteractionKey;
+            return native;
+        }
+
+        private bool IsRegisterId(string? id) => ManualThreatId.IsManual(id) ||
+            (id != null && id.Length > 33 && id[32] == ':' && Guid.TryParseExact(id.Substring(0, 32), "N", out _) &&
+            string.Equals(id.Substring(33), this.TypeId, StringComparison.OrdinalIgnoreCase));
     }
 }

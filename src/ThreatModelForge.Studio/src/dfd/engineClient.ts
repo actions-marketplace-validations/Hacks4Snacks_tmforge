@@ -230,7 +230,8 @@ export interface PreflightResult {
 
 export interface ModelReviewChange {
   id: string;
-  section: 'structure' | 'crossings' | 'findings';
+  section: 'structure' | 'crossings' | 'findings' | 'decisions';
+  threatId?: string;
   kind: 'added' | 'removed' | 'modified' | 'introduced' | 'resolved' | 'reclassified';
   title: string;
   elementKind?: string;
@@ -247,6 +248,7 @@ export interface ModelReviewChange {
 
 export interface ModelCompareResult {
   success: boolean;
+  decisionsAvailable?: boolean;
   findingsAvailable: boolean;
   unchangedFindings: number;
   changes: ModelReviewChange[];
@@ -394,6 +396,7 @@ function toPreflight(dto: components['schemas']['PreflightResultDto'] | undefine
 
 function toComparison(dto: components['schemas']['ModelCompareResultDto'] | undefined): ModelCompareResult {
   if (typeof dto?.success !== 'boolean' || typeof dto.findingsAvailable !== 'boolean'
+    || (dto.decisionsAvailable != null && typeof dto.decisionsAvailable !== 'boolean')
     || !Number.isInteger(dto.unchangedFindings) || Number(dto.unchangedFindings) < 0
     || !Array.isArray(dto.changes) || !Array.isArray(dto.warnings) || !dto.warnings.every((warning) => typeof warning === 'string')
     || !Array.isArray(dto.diagnostics)) {
@@ -403,7 +406,9 @@ function toComparison(dto: components['schemas']['ModelCompareResultDto'] | unde
   const seen = new Set<string>();
   const changes = dto.changes.map((change): ModelReviewChange => {
     if (!change.id || seen.has(change.id) || typeof change.title !== 'string'
-      || !['structure', 'crossings', 'findings'].includes(change.section ?? '')
+      || !['structure', 'crossings', 'findings', 'decisions'].includes(change.section ?? '')
+      || (change.threatId != null && (typeof change.threatId !== 'string' || !change.threatId.trim()))
+      || (change.section === 'decisions' && (dto.decisionsAvailable !== true || !['added', 'modified', 'removed'].includes(change.kind ?? '')))
       || !['added', 'removed', 'modified', 'introduced', 'resolved', 'reclassified'].includes(change.kind ?? '')
       || !Array.isArray(change.baselineElementIds) || !change.baselineElementIds.every((id) => typeof id === 'string' && id.length > 0)
       || !Array.isArray(change.proposedElementIds) || !change.proposedElementIds.every((id) => typeof id === 'string' && id.length > 0)
@@ -415,6 +420,7 @@ function toComparison(dto: components['schemas']['ModelCompareResultDto'] | unde
     return {
       id: change.id,
       section: change.section as ModelReviewChange['section'],
+      threatId: change.threatId ?? undefined,
       kind: change.kind as ModelReviewChange['kind'],
       title: change.title,
       elementKind: change.elementKind ? normalizeKind(change.elementKind) : undefined,
@@ -429,11 +435,12 @@ function toComparison(dto: components['schemas']['ModelCompareResultDto'] | unde
       properties: change.properties.map((property) => ({ key: property.key ?? '', from: property.from ?? undefined, to: property.to ?? undefined })),
     };
   });
-  if ((!dto.success && (changes.length > 0 || dto.findingsAvailable)) || (!dto.findingsAvailable && (dto.unchangedFindings !== 0 || changes.some((change) => change.section === 'findings')))) {
+  if ((!dto.success && (changes.length > 0 || dto.findingsAvailable || dto.decisionsAvailable)) || (!dto.findingsAvailable && (dto.unchangedFindings !== 0 || changes.some((change) => change.section === 'findings')))) {
     throw new Error('The engine returned changes for an unavailable comparison.');
   }
   return {
     success: dto.success,
+    decisionsAvailable: dto.decisionsAvailable ?? undefined,
     findingsAvailable: dto.findingsAvailable,
     unchangedFindings: Number(dto.unchangedFindings),
     changes,
@@ -628,7 +635,11 @@ export function toModel(dto: components['schemas']['TmForgeModelDto']): TmForgeM
     target: f.target ?? '',
     name: f.name ?? '',
     properties: f.properties ?? {},
+    ...(f.bendOffset ? { bendOffset: { x: Number(f.bendOffset.x ?? 0), y: Number(f.bendOffset.y ?? 0) } } : {}),
+    ...(f.waypoints?.length ? { waypoints: f.waypoints.map(point => ({ x: Number(point.x), y: Number(point.y) })) } : {}),
     ...(f.labelOffset ? { labelOffset: { x: Number(f.labelOffset.x ?? 0), y: Number(f.labelOffset.y ?? 0) } } : {}),
+    ...(f.labelOffset && f.autoLabelOffset === true ? { autoLabelOffset: true } : {}),
+    ...(typeof f.labelAnchor === 'number' && f.labelAnchor >= 0 && f.labelAnchor <= 1 ? { labelAnchor: f.labelAnchor } : {}),
     ...(f.sourceHandle ? { sourceHandle: f.sourceHandle } : {}),
     ...(f.targetHandle ? { targetHandle: f.targetHandle } : {}),
   }));
@@ -636,6 +647,7 @@ export function toModel(dto: components['schemas']['TmForgeModelDto']): TmForgeM
     schema: 'tmforge-json',
     version: '0.1',
     metadata: dto.metadata ?? undefined,
+    ...(dto.workflowGuide ? { workflowGuide: dto.workflowGuide } : {}),
     notes: dto.notes?.map(note => ({
       id: Number(note.id ?? 0),
       message: note.message ?? undefined,
@@ -1142,7 +1154,7 @@ class HttpEngineClient implements IEngineClient {
   }
 
   public async compare(baseline: TmForgeModel, proposed: TmForgeModel): Promise<ModelCompareResult> {
-    const { data, response } = await this.client.POST('/v1/model/compare', { body: { baseline, proposed } });
+    const { data, response } = await this.client.POST('/v1/model/compare', { body: { baseline, proposed, includeDecisions: true } });
     if (!response.ok) {
       throw new Error(`Engine comparison failed (${response.status}).`);
     }
@@ -1199,8 +1211,10 @@ export type EngineInvoker = (method: keyof WasmEngineExports, ...args: string[])
  */
 export class WasmEngineClient implements IEngineClient {
   private readonly invoke: EngineInvoker;
+  public readonly runsOnMainThread: boolean;
 
   public constructor(wasm: WasmEngineExports | EngineInvoker, public readonly label = 'engine (wasm)') {
+    this.runsOnMainThread = typeof wasm !== 'function';
     this.invoke = typeof wasm === 'function' ? wasm : async (method, ...args) =>
       (wasm[method] as (...values: string[]) => string)(...args);
   }
@@ -1321,7 +1335,7 @@ export class WasmEngineClient implements IEngineClient {
   }
 
   public async compare(baseline: TmForgeModel, proposed: TmForgeModel): Promise<ModelCompareResult> {
-    return toComparison(JSON.parse(await this.invoke('Compare', JSON.stringify({ baseline, proposed }))));
+    return toComparison(JSON.parse(await this.invoke('Compare', JSON.stringify({ baseline, proposed, includeDecisions: true }))));
   }
 
   public async layout(model: TmForgeModel, positions: LayoutElement[]): Promise<LayoutElement[]> {

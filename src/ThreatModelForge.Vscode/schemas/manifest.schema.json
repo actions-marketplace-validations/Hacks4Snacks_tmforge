@@ -15,7 +15,7 @@
     "flows": { "type": "array", "items": { "$ref": "#/definitions/flow" } }
   },
   "definitions": {
-    "properties": { "type": "object", "description": "Security properties; keys and values are validated by the engine's property catalog.", "additionalProperties": { "type": "string" } },
+    "properties": { "type": "object", "description": "Object properties. ReviewContext is optional reviewer prose, not a security control.", "properties": { "ReviewContext": { "type": "string", "description": "What this object or handoff does, why it is needed, and what remains unknown." } }, "additionalProperties": { "type": "string" } },
     "page": {
       "type": "object", "additionalProperties": false,
       "properties": { "alias": { "type": "string" }, "name": { "type": "string" } }
@@ -24,6 +24,7 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "alias": { "type": "string" }, "name": { "type": "string" }, "page": { "type": "string" },
+        "props": { "$ref": "#/definitions/properties" },
         "x": { "type": "integer" }, "y": { "type": "integer" }, "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 }
       },
       "dependencies": { "x": ["y"], "y": ["x"], "width": ["height"], "height": ["width"] }

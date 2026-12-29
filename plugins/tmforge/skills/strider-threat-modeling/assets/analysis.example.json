@@ -1,0 +1,317 @@
+{
+  "schemaVersion": 1,
+  "labelStyle": "name",
+  "scope": {
+    "name": "Example request workflow",
+    "slug": "example-request-workflow",
+    "lifecycle": "draft",
+    "inputs": [
+      {
+        "id": "SI001",
+        "kind": "user-request",
+        "role": "primary",
+        "reference": "Create a threat model for the example request workflow.",
+        "status": "resolved",
+        "rationale": "The request defines the workflow. New threat models include a native diagram by default."
+      },
+      {
+        "id": "SI002",
+        "kind": "file",
+        "role": "supporting",
+        "reference": "src/handler.example",
+        "status": "resolved",
+        "rationale": "The selected implementation file defines the request-handling entry point.",
+        "evidenceIds": ["E001"]
+      },
+      {
+        "id": "SI003",
+        "kind": "file",
+        "role": "supporting",
+        "reference": "deployment/ingress-policy.example",
+        "status": "unavailable",
+        "rationale": "The request contract references a separate policy that determines how the service establishes caller identity.",
+        "evidenceIds": ["E003"],
+        "unknownId": "U001"
+      }
+    ],
+    "ownershipDecision": {
+      "action": "create",
+      "rationale": "No existing model was supplied or discovered for this bounded workflow."
+    },
+    "exclusions": ["The example covers inbound request integrity and attribution, not response handling, confidentiality or availability."]
+  },
+  "evidence": [
+    {
+      "id": "E001",
+      "type": "source",
+      "reference": "src/handler.example",
+      "locator": "registerRoutes, handleRequest",
+      "claim": "The handler receives a request and returns a response. Service startup registers the handler in the request service process."
+    },
+    {
+      "id": "E002",
+      "type": "schema",
+      "reference": "schemas/request.example",
+      "claim": "The request schema validates structure but does not authenticate the caller or protect message integrity."
+    },
+    {
+      "id": "E003",
+      "type": "contract",
+      "reference": "docs/request-contract.example",
+      "locator": "Submission",
+      "claim": "A person submits data to the service. The service must receive the submitted values unchanged. Caller identity is governed by deployment/ingress-policy.example."
+    }
+  ],
+  "inventory": [
+    {"name": "Caller submission to the service", "evidenceIds": ["E001", "E003"], "targetIds": ["A1", "F1", "P1", "TB1"]},
+    {"name": "Ingress identity check", "evidenceIds": ["E003"], "unknownId": "U001"},
+    {"name": "Handler response", "evidenceIds": ["E001"], "excluded": "Response handling is outside the inbound request review."}
+  ],
+  "guarantees": [
+    {
+      "id": "G001",
+      "statement": "The handler receives the values the caller submitted without modification.",
+      "targetIds": ["F1", "P1"],
+      "evidenceIds": ["E003"],
+      "threatIds": ["EXAMPLEREQUE-T-001"]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "TB1",
+      "name": "Service boundary",
+      "evidenceIds": ["E001", "E003"],
+      "axis": "authority"
+    }
+  ],
+  "elements": [
+    {
+      "id": "A1",
+      "name": "Caller",
+      "kind": "actor",
+      "boundaryIds": [],
+      "material": false,
+      "evidenceIds": ["E001", "E003"]
+    },
+    {
+      "id": "P1",
+      "name": "Request handler",
+      "kind": "process",
+      "boundaryIds": ["TB1"],
+      "material": true,
+      "evidenceIds": ["E001"],
+      "placementEvidenceIds": ["E001"]
+    }
+  ],
+  "flows": [
+    {
+      "id": "F1",
+      "name": "Submit request",
+      "sourceId": "A1",
+      "targetId": "P1",
+      "assetIds": ["AS1"],
+      "material": true,
+      "crossesTrustBoundary": true,
+      "evidenceIds": ["E001"]
+    }
+  ],
+  "workflowPaths": [
+    {
+      "name": "Submit request to handler",
+      "flowIds": ["F1"],
+      "operations": [
+        {
+          "flowId": "F1",
+          "text": "Post the request fields to the handler. A later correction repeats this call with new values.",
+          "evidenceIds": ["E001"]
+        }
+      ],
+      "evidenceIds": ["E001"]
+    }
+  ],
+  "assets": [
+    {
+      "id": "AS1",
+      "name": "Request data",
+      "classification": "sensitive",
+      "evidenceIds": ["E001"]
+    }
+  ],
+  "threatActors": [
+    {
+      "id": "TA1",
+      "name": "Untrusted network intermediary",
+      "motivation": "Alter sensitive request data before it reaches the service.",
+      "capability": "moderate",
+      "access": ["external"],
+      "targetAssetIds": ["AS1"],
+      "evidenceIds": ["E001", "E002"]
+    }
+  ],
+  "coverage": [
+    {
+      "targetId": "F1",
+      "category": "S",
+      "disposition": "unresolved",
+      "unknownId": "U001",
+      "threatIds": []
+    },
+    {
+      "targetId": "F1",
+      "category": "T",
+      "disposition": "applicable",
+      "rationale": "The request crosses the boundary and can be modified before validation.",
+      "threatIds": ["EXAMPLEREQUE-T-001"],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "F1",
+      "category": "R",
+      "disposition": "unresolved",
+      "unknownId": "U002",
+      "threatIds": []
+    },
+    {
+      "targetId": "F1",
+      "category": "I",
+      "disposition": "not-applicable",
+      "rationale": "Request confidentiality is explicitly outside the scope of this example.",
+      "threatIds": [],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "F1",
+      "category": "D",
+      "disposition": "not-applicable",
+      "rationale": "Availability behavior is outside this minimal example.",
+      "threatIds": [],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "F1",
+      "category": "E",
+      "disposition": "not-applicable",
+      "rationale": "This transfer contains request fields, not a grant or a change in privileges.",
+      "threatIds": [],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "P1",
+      "category": "S",
+      "disposition": "unresolved",
+      "unknownId": "U001",
+      "threatIds": []
+    },
+    {
+      "targetId": "P1",
+      "category": "T",
+      "disposition": "applicable",
+      "rationale": "The handler consumes boundary-crossing input.",
+      "threatIds": ["EXAMPLEREQUE-T-001"],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "P1",
+      "category": "R",
+      "disposition": "unresolved",
+      "unknownId": "U002",
+      "threatIds": []
+    },
+    {
+      "targetId": "P1",
+      "category": "I",
+      "disposition": "not-applicable",
+      "rationale": "Response disclosure behavior is outside this minimal example.",
+      "threatIds": [],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "P1",
+      "category": "D",
+      "disposition": "not-applicable",
+      "rationale": "Resource-exhaustion behavior is outside this minimal example.",
+      "threatIds": [],
+      "evidenceIds": ["E001"]
+    },
+    {
+      "targetId": "P1",
+      "category": "E",
+      "disposition": "not-applicable",
+      "rationale": "No privileged operation is evidenced in this minimal example.",
+      "threatIds": [],
+      "evidenceIds": ["E001"]
+    }
+  ],
+  "threats": [
+    {
+      "id": "EXAMPLEREQUE-T-001",
+      "area": "EXAMPLEREQUE",
+      "category": "T",
+      "origin": "manual",
+      "findingType": "design-gap",
+      "title": "Request data is modified before validation",
+      "description": "An intermediary changes request data before the handler validates it.",
+      "targetIds": ["F1", "P1"],
+      "assetIds": ["AS1"],
+      "evidenceIds": ["E001", "E002"],
+      "likelihood": 3,
+      "impact": 2,
+      "score": 6,
+      "level": "medium",
+      "status": "open",
+      "confidence": 0.6,
+      "currentControls": [
+        {
+          "description": "The request schema validates the structure of submitted data.",
+          "implementationStatus": "partial",
+          "gap": "Schema validation does not authenticate the caller or protect message integrity.",
+          "evidenceIds": ["E002"]
+        }
+      ],
+      "triage": [
+        {
+          "date": "2026-02-11",
+          "reviewer": "service-owner@example.com",
+          "decision": "corrected",
+          "rationale": "The owner confirmed the finding and asked for the mitigation to name the ingress filter rather than the handler, because the handler already runs inside the trusted path.",
+          "reference": "example-repo pull request 42, review thread 7",
+          "workItemIds": ["1234"]
+        }
+      ],
+      "mitigation": "Validate integrity and authorization before processing the request.",
+      "mitigationOwner": "Request-processing service owner",
+      "mitigationLocation": "Request ingress before any state-changing side effect",
+      "verification": "A negative test rejects a modified or unauthorized request before side effects occur."
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "U001",
+      "kind": "unknown",
+      "text": "The caller authentication mechanism is not evidenced.",
+      "evidenceNeeded": "Provide the implemented authentication configuration and verification tests.",
+      "evidenceIds": ["E003"],
+      "decides": {
+        "S": "If the ingress policy authenticates callers, each request carries a verified identity and spoofing does not apply. If it does not, any network peer can submit as another caller."
+      }
+    },
+    {
+      "id": "U002",
+      "kind": "unknown",
+      "text": "It is unclear which submission events can be attributed to a caller.",
+      "evidenceNeeded": "Review the configured audit events and a redacted example submission record.",
+      "evidenceIds": ["E001"],
+      "decides": {
+        "R": "If each submission is recorded with its caller, a disputed request can be attributed and repudiation does not apply. If not, a caller can deny having submitted it."
+      }
+    }
+  ],
+  "summary": {
+    "riskCounts": {
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 0
+    }
+  }
+}

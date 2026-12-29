@@ -1,4 +1,5 @@
 import type { Node, Edge } from '@xyflow/react';
+import type { components } from './engine/schema';
 
 /** The DFD element kinds this spike supports. Maps to `node.type` in React Flow. */
 export type DfdKind = 'process' | 'datastore' | 'external' | 'boundary';
@@ -29,8 +30,11 @@ export type DfdEdgeData = Record<string, unknown> & {
   properties?: Record<string, string>;
   /** Label nudge (px, in flow coordinates) so labels on parallel flows can be pulled apart. */
   labelOffset?: { x: number; y: number };
-  /** Whether Tidy generated the current offset; manual label drags set this to false. */
-  autoLabelOffset?: boolean;
+  labelAnchor?: number;
+  bendOffset?: { x: number; y: number };
+  waypoints?: { x: number; y: number }[];
+  /** Automatic placement is transient on import, committed by Tidy, and absent for manual drags. */
+  labelOffsetOrigin?: 'preview' | 'tidy';
 };
 
 export type DfdNode = Node<DfdNodeData, DfdKind>;
@@ -61,6 +65,13 @@ export interface TmForgeFlow {
   properties?: Record<string, string>;
   /** Persisted label offset (px) so overlapping labels on parallel flows can be separated. */
   labelOffset?: { x: number; y: number };
+  /** A saved Tidy offset may be recalculated; an unmarked offset is author-placed. */
+  autoLabelOffset?: boolean;
+  /** Manual leader attachment, as a fraction of path length from source to target. */
+  labelAnchor?: number | null;
+  /** Curve midpoint relative to the straight endpoint midpoint. Absent means automatic routing. */
+  bendOffset?: { x: number; y: number } | null;
+  waypoints?: { x: number; y: number }[] | null;
   /** Persisted source/target ports ('t' | 'r' | 'b' | 'l') that Tidy routes the flow through. */
   sourceHandle?: string;
   targetHandle?: string;
@@ -117,6 +128,7 @@ export interface TmForgeModel {
   version: '0.1';
   metadata?: Record<string, string | null | undefined>;
   notes?: TmForgeNote[];
+  workflowGuide?: components['schemas']['WorkflowGuideDto'];
   elements: TmForgeElement[];
   flows: TmForgeFlow[];
   /**

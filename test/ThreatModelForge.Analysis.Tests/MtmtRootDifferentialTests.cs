@@ -77,7 +77,7 @@ namespace ThreatModelForge.Analysis.Tests
             var byDiagram = oracle.GetProperty("generatedThreatsByDiagram")
                 .EnumerateArray()
                 .ToDictionary(
-                    entry => entry.GetProperty("diagram").GetString() !,
+                    entry => entry.GetProperty("diagram").GetString()!,
                     entry => (Lines: entry.GetProperty("lines").GetInt32(),
                         Threats: entry.GetProperty("generatedThreatCount").GetInt32()));
 
@@ -107,7 +107,7 @@ namespace ThreatModelForge.Analysis.Tests
                 .EnumerateArray()
                 .First()
                 .GetProperty("generationFilters")
-                .GetString() !;
+                .GetString()!;
 
             InteractionExpression expression = new MtmtGenerationFilterParser().Parse(filter);
 

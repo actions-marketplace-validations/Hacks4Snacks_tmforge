@@ -594,7 +594,8 @@ namespace ThreatModelForge.Formats
                 _ => throw new NotSupportedException($"Threat Dragon threat '{key}' has unsupported state '{threat.State}'."),
             };
             string id = key.StartsWith("manual:threat-dragon.", StringComparison.OrdinalIgnoreCase)
-                ? key.Substring("manual:threat-dragon.".Length) : key.Substring("manual:".Length);
+                ? key.Substring("manual:threat-dragon.".Length)
+                : key.Substring("manual:".Length);
             return new JsonObject
             {
                 ["id"] = id,
@@ -625,7 +626,8 @@ namespace ThreatModelForge.Formats
         private static string ExportCellId(Entity entity, string pageId)
         {
             string sourceId = ExportProperty(entity, "ThreatDragon.Id");
-            Guid imported = Guid.TryParse(sourceId, out Guid parsed) ? parsed
+            Guid imported = Guid.TryParse(sourceId, out Guid parsed)
+                ? parsed
                 : DeterministicGuid.FromElementId($"threat-dragon:{pageId.Length}:{pageId}:{sourceId}");
             return sourceId.Length > 0 && imported == entity.Guid ? sourceId : entity.Guid.ToString("D");
         }
@@ -796,9 +798,11 @@ namespace ThreatModelForge.Formats
                     throw new InvalidDataException($"Threat Dragon import is limited to {MaxThreats} threats.");
                 }
 
-                string sourceId = item.TryGetProperty("id", out _) ? Identifier(item, "id")
-                    : item.TryGetProperty("threatId", out _) ? Identifier(item, "threatId")
-                    : Identifier(item, "number");
+                string sourceId = item.TryGetProperty("id", out _)
+                    ? Identifier(item, "id")
+                    : item.TryGetProperty("threatId", out _)
+                        ? Identifier(item, "threatId")
+                        : Identifier(item, "number");
                 if (!ManualThreatId.TryCanonicalize("threat-dragon." + sourceId, out string key, out string? error))
                 {
                     throw new InvalidDataException("Unsupported Threat Dragon threat id: " + error);
@@ -875,9 +879,11 @@ namespace ThreatModelForge.Formats
         {
             if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement id))
             {
-                string? text = id.ValueKind == JsonValueKind.String ? id.GetString()
+                string? text = id.ValueKind == JsonValueKind.String
+                    ? id.GetString()
                     : id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out long number) && number >= 0
-                        ? number.ToString(CultureInfo.InvariantCulture) : null;
+                        ? number.ToString(CultureInfo.InvariantCulture)
+                        : null;
                 if (!string.IsNullOrWhiteSpace(text) && text!.Length <= 256)
                 {
                     return text;

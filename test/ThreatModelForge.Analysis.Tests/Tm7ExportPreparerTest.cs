@@ -4,6 +4,7 @@ namespace ThreatModelForge.Analysis.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Xml.Linq;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using ThreatModelForge.KnowledgeBase;
     using ThreatModelForge.Model;
@@ -67,7 +68,9 @@ namespace ThreatModelForge.Analysis.Tests
                 TypeId = "TM1023",
                 InteractionKey = Flow(model).Guid.ToString("N") + ":TM1023",
                 DrawingSurfaceGuid = manual.DrawingSurfaceGuid,
-                SourceGuid = manual.SourceGuid,
+                SourceGuid = Flow(model).SourceGuid,
+                FlowGuid = Flow(model).Guid,
+                TargetGuid = Flow(model).TargetGuid,
                 Title = "Rule finding",
                 UserThreatCategory = "Spoofing",
                 Priority = "Medium",
@@ -91,6 +94,18 @@ namespace ThreatModelForge.Analysis.Tests
 
             using MemoryStream first = new MemoryStream();
             model.Save(first);
+            first.Position = 0;
+            XElement instances = XDocument.Load(first).Descendants().Single(element => element.Name.LocalName == "ThreatInstances");
+            XNamespace knowledge = "http://schemas.datacontract.org/2004/07/ThreatModeling.KnowledgeBase";
+            Assert.AreEqual(2, instances.Elements().Count());
+            foreach (XElement entry in instances.Elements())
+            {
+                XElement value = entry.Elements(entry.Name.Namespace + "Value").Single();
+                string[] scope = new[] { "SourceGuid", "FlowGuid", "TargetGuid" }.Select(name => value.Elements(knowledge + name).Single().Value).ToArray();
+                Assert.AreEqual(value.Elements(knowledge + "TypeId").Single().Value + string.Concat(scope), entry.Element(entry.Name.Namespace + "Key")?.Value);
+                Assert.AreEqual(string.Join(":", scope), value.Element(knowledge + "InteractionKey")?.Value);
+            }
+
             first.Position = 0;
             ThreatModel saved = ThreatModel.Load(first);
             Threat savedManual = saved.AllThreatsDictionary[ManualKey];

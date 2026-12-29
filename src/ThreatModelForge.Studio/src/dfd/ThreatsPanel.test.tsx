@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { ThreatsPanel, type ThreatsPanelProps } from './ThreatsPanel';
 import type { Finding, Threat } from './engineClient';
 
@@ -52,8 +53,8 @@ const THREATS: Threat[] = [
 ];
 
 const SCOPE_OPTIONS = [
-  { id: 'client', label: 'Client · external' },
-  { id: 'edge1', label: 'Client -> Gateway · flow' },
+  { id: 'client', name: 'Client', kind: 'external', pageId: 'main', label: 'Client · external' },
+  { id: 'edge1', name: 'Login', kind: 'flow', pageId: 'payments', label: 'Client -> Gateway · flow' },
 ];
 
 /** Renders the panel with sensible defaults; pass overrides for the props a test cares about. */
@@ -63,6 +64,7 @@ function renderPanel(overrides: Partial<ThreatsPanelProps> = {}): ThreatsPanelPr
     findings: [],
     onSelect: vi.fn(),
     offPageLabel: () => undefined,
+    pages: [{ id: 'main', name: 'Context' }, { id: 'payments', name: 'Payments' }],
     onEditThreat: vi.fn(),
     onAddThreat: vi.fn(),
     onDeleteThreat: vi.fn(),
@@ -74,6 +76,113 @@ function renderPanel(overrides: Partial<ThreatsPanelProps> = {}): ThreatsPanelPr
 }
 
 describe('ThreatsPanel', () => {
+  it('links known rule IDs without selecting subjects or linking manual and missing rules', () => {
+    const onViewRule = vi.fn();
+    const props = renderPanel({ onViewRule, rules: [{ id: 'CHECK', pack: 'policy', severity: 'info', description: '', helpText: '' }],
+      threats: [threat({ id: 'manual:risk', manual: true, ruleId: 'CHECK' }), threat({ id: 'custom', ruleId: 'CHECK' }), threat()],
+      findings: [{ id: 'other', message: 'Check', severity: 'info', ruleId: 'CHECK', elementIds: [] }] });
+    const links = screen.getAllByRole('button', { name: 'View rule CHECK' });
+    expect(links).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'View rule TM1000' })).toBeNull();
+    fireEvent.click(links[1]);
+    expect(onViewRule).toHaveBeenCalledWith('CHECK', 'finding:other');
+    expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('matches linked results by exact rule identity across threats and other findings', () => {
+    renderPanel({ linkedRuleId: 'CHECK',
+      threats: [threat({ id: 'manual:risk', manual: true, ruleId: 'CHECK', title: 'Manual' }),
+        threat({ id: 'custom', ruleId: 'CHECK', title: 'Included' }), threat({ ruleId: 'CHECK-2', title: 'Mentions CHECK' })],
+      findings: [{ id: 'other', ruleId: 'CHECK', message: 'Also included', severity: 'warning', elementIds: [] },
+        { id: 'unrelated', message: 'Unrelated CHECK', severity: 'info', elementIds: [] }] });
+    expect(screen.getByText('Included')).toBeVisible();
+    expect(screen.getByText('Also included')).toBeVisible();
+    expect(screen.queryByText(/Manual|Mentions CHECK|Unrelated CHECK/)).toBeNull();
+  });
+
+  it('searches the rule, visible condition, raw evidence and subject without replacing an authored title', () => {
+    const raw = 'The Web App (Generic Process) ID=12345678-aaaa-bbbb-cccc-123456789012 has no audit destination.';
+    renderPanel({ rules: [{ id: 'TM1029', pack: 'core', description: '', helpText: '', severity: 'warning' }],
+      threats: [threat({ id: 'first', ruleId: 'TM1029', title: raw, elementIds: ['client'] }),
+        threat({ id: 'second', ruleId: 'TM1029', title: 'Custom audit review' })], authoredTitleIds: new Set(['second']),
+      findings: [{ id: 'third', message: 'Unnamed database', severity: 'info', elementIds: [] }] });
+    expect(screen.getByText('Custom audit review')).toBeVisible();
+    const search = screen.getByRole('searchbox', { name: 'Search results' });
+    for (const query of ['tm1029', '12345678', 'audit destination', 'Trace the audit path', 'external']) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getByRole('button', { name: /Audit destination not recorded/ })).not.toHaveTextContent('ID=');
+    }
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText(raw)).toBeVisible();
+    fireEvent.change(search, { target: { value: 'third' } });
+    expect(screen.getByText('Unnamed database')).toBeVisible();
+    expect(screen.getByText('1 of 3 results')).toBeVisible();
+    fireEvent.click(screen.getByText('Reset filters'));
+    expect(search).toHaveValue('');
+  });
+
+  it('keeps raw engine evidence behind Details without changing the displayed flow or the model', () => {
+    const raw = 'Edge [Login (Generic Data Flow) ID=12345678-aaaa-bbbb-cccc-123456789012] has no protocol.';
+    const item = threat({ title: raw, elementIds: ['client', 'edge1'], references: ['CWE-319'] });
+    const props = renderPanel({ threats: [item] });
+    const row = screen.getByRole('button', { name: /Login.*has no protocol/ });
+    expect(row.firstElementChild).toHaveTextContent('Login');
+    expect(row).not.toHaveTextContent('ID=');
+    expect(row).not.toHaveTextContent(item.ruleId);
+    expect(screen.getByText(raw)).not.toBeVisible();
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText(raw)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'CWE-319' })).toBeVisible();
+    expect(props.onSelect).not.toHaveBeenCalled();
+    expect(item.title).toBe(raw);
+  });
+
+  it('returns to the same or next filtered threat after Apply without changing canvas selection', () => {
+    const onSelect = vi.fn();
+    function Register() {
+      const [items, setItems] = useState([THREATS[0], THREATS[1], { ...THREATS[2], elementIds: ['edge1'] }]);
+      return <ThreatsPanel threats={items} findings={[]} pages={[{ id: 'main', name: 'Context' }, { id: 'payments', name: 'Payments' }]}
+        onSelect={onSelect} offPageLabel={() => undefined} scopeOptions={SCOPE_OPTIONS} onPendingDraft={undefined}
+        onAddThreat={vi.fn()} onDeleteThreat={vi.fn()} onEditThreat={(item, change) => setItems(prior => prior.map(value => value.id === item.id ? { ...value, ...change } : value))} />;
+    }
+    render(<Register />);
+    fireEvent.change(screen.getByLabelText('Filter by page'), { target: { value: 'page:payments' } });
+    fireEvent.change(screen.getByLabelText('Filter by state'), { target: { value: 'Open' } });
+    const first = screen.getByRole('button', { name: /Edge lacks/ });
+    fireEvent.click(first);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.change(within(screen.getByRole('form')).getByLabelText('Description'), { target: { value: 'Reviewed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
+    expect(first).toHaveFocus();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.change(within(screen.getByRole('form')).getByLabelText('State'), { target: { value: 'Accepted' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
+    expect(screen.getByRole('button', { name: /Another edge/ })).toHaveFocus();
+    expect(screen.getByLabelText('Filter by page')).toHaveValue('page:payments');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(['edge1']);
+  });
+
+  it('combines page, lifecycle and severity filters without treating findings or manual priorities as rule severities', () => {
+    const manual = threat({ id: 'manual:risk', manual: true, title: 'Manual review', elementIds: [], priority: 'High' });
+    renderPanel({ threats: [...THREATS, manual], findings: [{ id: 'empty', message: 'Diagram finding', severity: 'warning', elementIds: ['payments'] }] });
+    const filters = within(screen.getByRole('group', { name: 'Register filters' }));
+    const choose = (label: string, value: string) => fireEvent.change(filters.getByRole('combobox', { name: `Filter by ${label.toLowerCase()}` }), { target: { value } });
+    choose('Page', 'page:payments');
+    expect(screen.getByText('2 of 5 results')).toBeInTheDocument();
+    choose('State', 'Open');
+    choose('Severity', 'warning');
+    expect(screen.getByText('1 of 5 results')).toBeInTheDocument();
+    expect(screen.queryByText('Diagram finding')).toBeNull();
+    choose('Severity', 'error');
+    expect(screen.getByText('No results match these filters.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Reset filters'));
+    choose('Severity', 'unrated');
+    choose('Page', 'model');
+    expect(screen.getByText('Manual review')).toBeInTheDocument();
+    expect(screen.getByText('1 of 5 results')).toBeInTheDocument();
+  });
+
   it('keeps triaged decisions editable alongside current open threats', () => {
     const accepted = threat({ id: 'reviewed:TM1000', state: 'Accepted' });
     const { onEditThreat } = renderPanel({ threats: [accepted] });
@@ -81,7 +190,7 @@ describe('ThreatsPanel', () => {
     expect(screen.getByText(/1 triaged/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Decision retained.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
     expect(onEditThreat).toHaveBeenCalledWith(accepted, { state: 'Accepted', description: 'Decision retained.' });
   });
 
@@ -133,13 +242,15 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Category')).toHaveValue('Linkability');
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Reviewed description' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(imported, { state: 'Open', description: 'Reviewed description' });
   });
 
   it('links CWE / CAPEC references to their MITRE catalog pages', () => {
     renderPanel();
+
+    fireEvent.click(screen.getAllByText('Details')[0]);
 
     expect(screen.getByRole('link', { name: 'CWE-287' })).toHaveAttribute(
       'href',
@@ -183,6 +294,7 @@ describe('ThreatsPanel', () => {
   it('does not select the threat when a reference link is clicked (stops propagation)', () => {
     const { onSelect } = renderPanel();
 
+    fireEvent.click(screen.getAllByText('Details')[0]);
     fireEvent.click(screen.getByRole('link', { name: 'CWE-287' }));
 
     expect(onSelect).not.toHaveBeenCalled();
@@ -192,9 +304,9 @@ describe('ThreatsPanel', () => {
     const { onEditThreat } = renderPanel({ threats: [THREATS[0]] });
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'Accepted' } });
+    fireEvent.change(within(screen.getByRole('form')).getByLabelText('State'), { target: { value: 'Accepted' } });
     fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Compensating control X is in place.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(
       THREATS[0],
@@ -208,7 +320,7 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'High' } });
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Exploitable from the internet.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(THREATS[0], {
       state: 'Open',
@@ -222,7 +334,7 @@ describe('ThreatsPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Spoofed client identity' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(THREATS[0], {
       state: 'Open',
@@ -246,7 +358,7 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Category')).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Tampering' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(manual, expect.objectContaining({ category: 'Tampering' }));
   });
@@ -257,7 +369,7 @@ describe('ThreatsPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(retitled, { state: 'Open', title: '' });
   });
@@ -275,7 +387,7 @@ describe('ThreatsPanel', () => {
 
     expect(screen.getByText(/0 open threats/)).toBeInTheDocument();
     expect(screen.getByText(/1 triaged/)).toBeInTheDocument();
-    expect(screen.getByText('Accepted')).toBeInTheDocument();
+    expect(screen.getByText('Accepted', { selector: '.threat-badge' })).toBeInTheDocument();
     expect(screen.getByText('“Accepted for the pilot.”')).toBeInTheDocument();
   });
 

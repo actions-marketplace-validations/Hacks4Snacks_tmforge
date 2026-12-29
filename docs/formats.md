@@ -1,8 +1,8 @@
 # Formats & interoperability
 
-Threat Model Forge keeps one **canonical, `.tm7`-shaped in-memory model** and maps every file format
-to and from it through a pluggable format layer. New formats plug in without changing the tools that
-consume them, and each provider declares how faithfully it round-trips.
+Keep the original `.tm7` if its embedded template or full threat register matters. Use a copy for
+conversion: a diagram can look the same after conversion without retaining the same threat data.
+Run `tmforge preflight input.tm7 --to drawio` to review known losses before writing anything.
 
 ## Supported formats
 
@@ -16,8 +16,7 @@ consume them, and each provider declares how faithfully it round-trips.
 | `mermaid` | `.mmd`, `.mermaid` | Mermaid flowchart | Yes, bounded subset | No | Import only |
 | `dot` | `.dot`, `.gv` | Graphviz DOT | Yes, bounded subset | No | Import only |
 
-List these at runtime with `tmforge` (via conversion targets) or the API's `GET /v1/formats`, which
-returns each provider's capabilities and fidelity note.
+Use `GET /v1/formats` for the capabilities of your API host.
 
 ## Fidelity
 
@@ -26,31 +25,29 @@ data its mapping represents; writing it back to `.tm7` cannot recover omitted na
 
 ### `tm7` (lossless)
 
-The native format provider uses .NET's `DataContractSerializer` over the rich model graph, with
-byte-stable fixture coverage. That is not a guarantee that arbitrary CLI edits or conversions retain
-every byte of an input XML document: writing may prepare templates, coordinates, and connector labels.
+**Native Save is not conversion.** Studio and [`/v1/model/save/tm7`](api-reference.md#native-tm7-saving)
+use the original XML. An unchanged valid file with an existing template retains its bytes. Edited
+saves retain unrelated XML, templates, and unaffected threat decisions, but formatting can change.
+Deleting objects removes their scoped threats. CLI edits and conversions may also prepare templates,
+coordinates, and labels; do not rely on byte equality after those operations.
 
-Studio and `/v1/model/save/tm7` use a separate preserving edit path backed by the original XML.
-An unchanged valid document with an existing template returns its original bytes. Edited saves
-retain unrelated native XML, templates, and unaffected threat decisions, although XML formatting
-can change. Missing templates/definitions are added as needed. Explicit deletion removes dependent
-threats and decisions. Keep native sources when their full contents matter; see [native saving](api-reference.md#native-tm7-saving).
+A guided `.tm7` stores a versioned `workflowGuide` in TMForge's native Studio state. It contains ordered
+stable flow IDs, their endpoint/sheet bindings, path names, and explicit continuation or related-view links.
+It does not embed the Strider analysis ledger or its findings. Studio checks the state and references before
+offering navigation. A writer that drops TMForge-specific state also drops the guide; retain the original or
+regenerate the guide from the matching ledger. See [reviewing a large model](studio-guide.md#reviewing-a-large-model).
 
 ### `tm7` and the Microsoft Threat Modeling Tool
 
-For a file to open in MTMT it must carry a **knowledge base** (the tool dereferences it without a null
-check). So when you export a model that doesn't already have one, Threat Model Forge embeds its own
-clean-room default — **“Threat Model Forge Core”**: the generic DFD element types, the six STRIDE
-categories, a threat type per built-in rule, and a **standard element type for every authoring
-stencil** so the tool's palette mirrors Threat Model Forge's. This happens on **every** `.tm7` write
-(the CLI authoring verbs, `convert --to tm7`, and Studio/API export), so a `.tm7` is MTMT-ready at
-every step.
+MTMT needs an embedded **knowledge base**. When one is missing, tmforge supplies **Threat Model
+Forge Core**, including the generic elements, STRIDE categories, built-in threat types, and stencils.
+Use `--knowledge-base` on conversion to supply your own `.tb7` template.
 
-- **Typed properties.** Schema properties (`Protocol`, `Encrypted`, `DataType`, …) are written as
+- **Typed properties.** Schema properties (`Protocol`, `Encrypted`, `DataType`, ...) are written as
   first-class **typed tool properties** — the drop-downs MTMT shows in its properties pane — rather
   than free-form custom attributes. Free-text properties (like `Port`) and any value outside a
   property's options are kept as custom attributes, so nothing is dropped.
-- **Stencils as element types.** An element placed from a stencil (`azure-sql`, `entra-id`, …) is
+- **Stencils as element types.** An element placed from a stencil (`azure-sql`, `entra-id`, ...) is
   exported as the matching standard element type, so it appears in MTMT as that stencil rather than a
   bare generic.
 - **Existing knowledge bases are retained.** A model that already carries a knowledge base, or one
@@ -61,40 +58,33 @@ every step.
 Analysis reads typed and custom properties identically, so an exported or tool-authored `.tm7` is
 validated the same as one authored with custom attributes.
 
+If an older tmforge export fails in MTMT's threat dashboard (`UpdateFilteredThreatList`), write a
+**separate** copy with `tmforge convert original.tm7 --to tm7 --out repaired.tm7`. Check it in MTMT
+before replacing the original. This repairs native threat keys without deleting threats; conversion
+can refresh embedded rule definitions.
+
 ### `tmforge-json` (canonical wire model)
 
-The shape Studio and the API speak: elements, flows, trust boundaries, names, and geometry, plus an
-optional analysis selection (disabled packs/rules) and an author-owned threat overlay, risk
-acceptance, and per-threat edits (state, priority, mitigation, description), plus manually-authored
-threats. An optional `metadata` object retains the model name, owner, description, contributors, and
-reviewer. An optional `notes` array retains native model notes: integer `id`, free-text `message`,
-ISO-8601 `date`, and optional `addedBy`. IDs, recorded dates, authors, and line breaks survive
-canonical JSON and `.tm7` round trips. Models without notes remain valid; empty native collections
-are omitted from canonical output. Notes are documentation, not analysis inputs or threat triage.
-Imported manual threats and diagrams carry informational provenance in their optional
-`source` objects, including Threat Dragon identifiers and methodology.
-Multi-page models carry a `diagrams` array (one entry per page, with its name); a named or explicitly
-identified single page also retains that array. The flat `elements`/`flows` mirror the first page for
-older readers, and legacy flat documents remain readable. Knowledge-base
-attributes and the full generated-threat register are not represented, the register is regenerated
-from the rules on demand, and only the author-owned overlay round-trips so it's structural rather
-than lossless. Use it to bridge Studio and the CLI.
+Use this format for Studio, the CLI, or API requests. It retains diagram objects, geometry, analysis
+selections, manual threats and triage, model metadata, and notes. Imported threats and diagrams can
+also carry `source` provenance. It does **not** contain the native knowledge base or full generated
+register; rules regenerate findings when you analyze the model.
+
+`diagrams` holds the named pages. Top-level `elements` and `flows` mirror the first page for older
+readers; older flat files remain readable. Each model note has an integer `id`, `message`, ISO-8601
+`date`, and optional `addedBy`. Notes are not security controls or threat decisions.
 
 ### `drawio` (draw.io / diagrams.net)
 
-A structural mapping to and from mxGraph: nodes, flows, trust boundaries, names, and geometry, with
-each draw.io page mapped to a diagram. Import recognizes the shapes this provider writes and its
-documented style convention. Knowledge-base attributes, model notes, and generated threats are not represented.
+Exchange editable pages, shapes, names, flows, and rectangular boundaries. Use **uncompressed XML**
+when importing from draw.io. Model notes, native template attributes, and generated threats are not retained.
 
 ### `vsdx` (Microsoft Visio)
 
-Editable Visio via template injection. **Every diagram (page) is exported as its own Visio page and
-re-imported**, so multi-page models keep their pages. Structure (nodes, flows, trust boundaries,
-names, geometry) is preserved; element custom properties and associated threats are written as
-per-shape **Visio Shape Data** (visible in Visio's Shape Data pane) and re-imported as custom
-properties. The rich threat model itself is not reconstructed, so the mapping is structural. Import
-recognizes packages this provider wrote and the documented master/shape convention. Model notes
-are not preserved; conversion preflight reports their loss.
+Each diagram becomes an editable Visio page. Shapes, connections, names, boundaries, and geometry
+survive import. Custom properties and associated threats appear in **Visio Shape Data** and return
+as custom properties, not as the original threat register. Model notes are not preserved. Preflight
+identifies shapes treated as annotations rather than model objects.
 
 ### `threat-dragon` (OWASP Threat Dragon v2)
 
@@ -145,16 +135,9 @@ tmforge preflight imported.tmforge.json --to threat-dragon
 tmforge convert imported.tmforge.json --to threat-dragon --out returned.threatdragon.json
 ```
 
-Studio **Open File**, the HTTP read endpoint, WASM and MCP use the same reader. In browser Studio,
-opening a Threat Dragon file through the writable file picker binds **Save** to that same file and
-format, just as for `.tm7` and canonical JSON. Unsupported edits fail before a writable stream is
-opened; there is no fallback that overwrites the file with another format. Without writable file
-access, Save offers a destination or downloads a copy using the original name and format. Recovery
-retains that name and format, but browser permissions require selecting a file again after reload.
-**Export** remains available to create a separate copy or choose another format.
-Schema/sample grounding uses
-[Threat Dragon v2.6.2](https://github.com/OWASP/threat-dragon/tree/v2.6.2/ThreatDragonModels); tests use
-a synthetic fixture covering the supported subset, not a claim that every v2 model is importable.
+In browser Studio, **Save** uses the opened Threat Dragon format; unsupported edits block the write.
+Use **Export** for a separate copy. See [opening Threat Dragon in Studio](studio-guide.md#opening-threat-dragon-v2-json)
+and the [upstream v2 sample files](https://github.com/OWASP/threat-dragon/tree/v2.6.2/ThreatDragonModels).
 
 #### Export fidelity
 
@@ -186,8 +169,7 @@ This includes:
 - Assumptions, external dependencies, notes, validations, embedded knowledge bases, native
   threat-generation settings, and canonical analysis selections or expected rule-pack fingerprints.
 
-Export does not run threat generation or copy transient analyzer findings into authored threats.
-Both repeat exports of the same input and imported identities are covered by regression tests.
+Export does not turn transient analyzer findings into authored threats.
 
 ### `mermaid` and `dot` (starter-model import)
 
@@ -359,7 +341,7 @@ not changed by preflight or by a refused conversion.
 ```bash
 tmforge convert model.tm7 --to drawio --out model.drawio
 tmforge convert model.tm7 --to vsdx   --out model.vsdx
-tmforge convert model.drawio --to tm7 --out model.tm7
+tmforge convert model.drawio --to tm7 --out model-from-diagram.tm7
 tmforge convert model.tm7 --to tmforge-json --out model.tmforge.json
 ```
 
@@ -378,33 +360,9 @@ See the [API reference](api-reference.md).
 
 ### Studio
 
-Studio uses `tmforge-json` for the canvas. Browser-opened `.tm7` files retain a separate native
-backing document: Save applies supported edits to that document instead of reconstructing it from
-the canvas. Unchanged saves return the original bytes; edited saves preserve unedited XML data,
-existing template customizations and unaffected threat decisions. Missing definitions are added as
-needed, and new generated-threat decisions use the active rules. Deleting an object or flow also
-deletes its scoped threats and decisions. Unrelated and model-wide threats remain; undo restores
-the deleted graph and decisions together during the editing session. No retirement state or
-permanent deleted-ID list is required. Studio-only layout and analysis settings are
-retained in a versioned, fingerprinted XML extension; this is also written on new exports when
-needed. Native geometry can be translated for MTMT while Studio restores the authored positions.
-Invalid references and unrecognized extension versions fail before writing. Explicit JSON/diagram exports and URL shares remain
-structural conversions and do not carry the native backing document.
-
-Native XML preservation validates the `ThreatModel` root name and namespace against a trusted,
-compiled envelope schema. The body remains extensible so unknown native XML can survive edits;
-the typed model reader and structural preflight validate the data used by the engine. Both the
-original document and any previous-save input reject DTDs, external resource resolution, and XML
-deeper than 128 levels, with an 8 MiB input limit. Inline schemas and `xsi:schemaLocation` values
-never replace the trusted schema or cause resource retrieval.
-
-**Open File** uses the active API or in-browser WASM
-engine to read `.tm7`, `.drawio`, `.vsdx`, supported Threat Dragon JSON, Mermaid and DOT. Read-only inputs save
-as new tmforge files, not back to their original format. The browser canvas itself does not parse
-foreign file formats. See the [Studio guide](studio-guide.md#importing-and-exporting).
-
-The VS Code editor uses the same preserving engine operation, with the current text document as
-its native source and VS Code managing saves and undo. It does not use browser recovery storage.
+Use **Save** to keep editing the opened document and **Export** to write a conversion. URL shares
+contain only the canonical snapshot, not the native source. See [opening and saving in Studio](studio-guide.md#importing-and-exporting)
+or the [VS Code guide](../src/ThreatModelForge.Vscode/README.md) for file permissions and recovery.
 
 ## Choosing a format
 
@@ -418,12 +376,6 @@ its native source and VS Code managing saves and undo. It does not use browser r
 > **Tip:** retain `.tm7` as the source when native template/register data matters, or use canonical
 > JSON or a manifest for a model-as-code workflow. Generate `.drawio` / `.vsdx` for sharing.
 > Converting *from* a structural format *to* `.tm7` only reconstructs the structure the source captured.
-
-## Extending
-
-Formats are pluggable: a provider implements the format contract (`Id`, extensions, capabilities,
-read/write, and content sniffing) and registers with the format registry. The tools depend on the
-registry rather than any single format, so adding one doesn't touch the CLI, API, or Studio.
 
 ## See also
 

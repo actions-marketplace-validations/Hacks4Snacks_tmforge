@@ -193,6 +193,47 @@ class BinaryLauncherTests(unittest.TestCase):
         )
         download.assert_not_called()
 
+    def test_windows_default_cache_is_user_local_even_without_localappdata(self):
+        redirected = self.directory / "redirected Local"
+        fallback = self.directory / "AppData" / "Local"
+        for value, expected in (
+            (str(redirected), redirected),
+            ("", fallback),
+            (None, fallback),
+        ):
+            with (
+                self.subTest(localappdata=value),
+                patch.object(launcher.sys, "platform", "win32"),
+                patch.dict(
+                    os.environ,
+                    {"USERPROFILE": str(self.directory), "HOME": str(self.directory)},
+                ),
+            ):
+                if value is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = value
+                self.assertEqual(
+                    launcher.cache_root(), expected / "tmforge" / "copilot"
+                )
+                self.assertFalse(expected.exists())
+
+    def test_windows_rejects_ambiguous_or_root_localappdata_before_use(self):
+        for value in (
+            "relative",
+            self.directory.anchor,
+            str(self.directory / ".." / ".."),
+        ):
+            with (
+                self.subTest(localappdata=value),
+                patch.object(launcher.sys, "platform", "win32"),
+                patch.dict(os.environ, {"LOCALAPPDATA": value}),
+                patch.object(launcher, "validate_cache_entry") as validate,
+                self.assertRaisesRegex(ValueError, "LOCALAPPDATA.*--cache-dir"),
+            ):
+                launcher.cache_root()
+            validate.assert_not_called()
+
     def test_plugin_update_installs_only_the_matching_release(self):
         (self.installed_plugin / "plugin.json").write_text(
             json.dumps({"name": "tmforge", "version": "99.0.0"})
@@ -361,6 +402,31 @@ class BinaryLauncherTests(unittest.TestCase):
         with patch.object(launcher, "cache_output", side_effect=output):
             self.assertEqual(self.install_fixture("win-x64").read_bytes(), self.payload)
         self.assertEqual(len(checked), 3)
+
+    @unittest.skipUnless(os.name == "nt", "native Windows DACLs")
+    def test_windows_installs_below_an_ancestor_that_cannot_be_listed(self):
+        parent = self.directory / "traverse only"
+        parent.mkdir(mode=0o700)
+        self.cache = parent / "cache"
+        subprocess.run(
+            ["icacls", str(parent), "/deny", "*S-1-1-0:(RD)"],
+            check=True,
+            capture_output=True,
+        )
+        try:
+            with self.assertRaises(PermissionError):
+                list(parent.iterdir())
+            rid = "win-x64"
+            binary = self.install_fixture(rid)
+            self.assertEqual(
+                launcher.cached_binary(self.cache, self.version, rid), binary
+            )
+        finally:
+            subprocess.run(
+                ["icacls", str(parent), "/remove:d", "*S-1-1-0"],
+                check=True,
+                capture_output=True,
+            )
 
     def test_checksum_failure_does_not_publish_a_binary(self):
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
@@ -753,10 +819,18 @@ class BinaryLauncherTests(unittest.TestCase):
                     True,
                 )
 
-    def test_windows_directory_handles_request_read_access(self):
+    def test_windows_directory_handles_pin_without_listing(self):
         permissions = launcher.windows_permissions_module()
         kernel = Mock()
-        kernel.CreateFileW.return_value = 123
+
+        def open_directory(path, access, share, security, disposition, flags, template):
+            if access & 1:
+                raise PermissionError("this directory can be traversed but not listed")
+            self.assertTrue(access & 0x20)  # Traverse participates in share checks.
+            self.assertFalse(share & 4)  # No delete sharing.
+            return 123
+
+        kernel.CreateFileW.side_effect = open_directory
 
         def file_information(
             handle: int, kind: int, attributes: Any, size: int
@@ -768,23 +842,13 @@ class BinaryLauncherTests(unittest.TestCase):
             return True
 
         kernel.GetFileInformationByHandleEx.side_effect = file_information
-        for opener, options in (
-            (permissions.windows_directory_handle, {}),
-            (launcher.windows_cache_handle, {"directory": True}),
+        with (
+            patch.object(permissions.sys, "platform", "win32"),
+            patch.object(ctypes, "WinDLL", return_value=kernel, create=True),
         ):
-            kernel.reset_mock()
-            with (
-                self.subTest(opener=opener.__name__),
-                patch.object(permissions.sys, "platform", "win32"),
-                patch.object(ctypes, "WinDLL", return_value=kernel, create=True),
-                patch.dict(sys.modules, {"msvcrt": Mock()}),
-            ):
-                with opener(self.directory, **options):
-                    kernel.CreateFileW.assert_called_once_with(
-                        str(self.directory), 0x81, 3, None, 3, 0x02200000, None
-                    )
-                    kernel.CloseHandle.assert_not_called()
-            kernel.CloseHandle.assert_called_once_with(123)
+            with permissions.windows_directory_handle(self.directory):
+                kernel.CloseHandle.assert_not_called()
+        kernel.CloseHandle.assert_called_once_with(123)
 
     def test_windows_cache_creation_does_not_recreate_existing_ancestors(self):
         original_mkdir = Path.mkdir
@@ -805,7 +869,9 @@ class BinaryLauncherTests(unittest.TestCase):
             patch.object(launcher, "os", SimpleNamespace(name="nt")),
             patch.object(Path, "mkdir", mkdir),
             patch.object(
-                launcher, "windows_cache_handle", return_value=nullcontext(123)
+                launcher.windows_permissions_module(),
+                "windows_directory_handle",
+                return_value=nullcontext(),
             ) as handles,
             patch.object(launcher, "validate_cache_entry") as validate,
         ):
@@ -816,6 +882,23 @@ class BinaryLauncherTests(unittest.TestCase):
         self.assertEqual([entry.args[0] for entry in handles.call_args_list], expected)
         self.assertEqual([entry.args[0] for entry in validate.call_args_list], expected)
         validate.assert_called_with(self.cache, private=True)
+
+    def test_windows_install_never_tries_to_create_an_unavailable_volume(self):
+        volume = Path(self.directory.anchor)
+        with (
+            patch.object(launcher, "os", SimpleNamespace(name="nt")),
+            patch.object(Path, "lstat", side_effect=FileNotFoundError(str(volume))),
+            patch.object(Path, "mkdir") as mkdir,
+            patch.object(
+                launcher.windows_permissions_module(),
+                "windows_directory_handle",
+                side_effect=FileNotFoundError(str(volume)),
+            ),
+            self.assertRaises(FileNotFoundError),
+        ):
+            with launcher.cache_directory(self.cache, self.cache, create=True):
+                self.fail("unavailable volume accepted")
+        mkdir.assert_not_called()
 
     def test_windows_token_user_passes_sid_pointer_to_conversion(self):
         import struct
@@ -888,8 +971,9 @@ class BinaryLauncherTests(unittest.TestCase):
                 ),
             ):
                 if effective:
-                    with self.assertRaisesRegex(ValueError, "write access"):
+                    with self.assertRaisesRegex(ValueError, "write access") as failure:
                         permissions.windows_permissions(self.cache, private=True)
+                    self.assertIn(str(self.cache), str(failure.exception))
                 else:
                     permissions.windows_permissions(self.cache, private=True)
             expected = [sid_pointer.value]
@@ -1345,7 +1429,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             for argument in shlex.split(command_text.replace("\\\n", ""))
         ]
         selected_cli = ["dotnet", "/absolute/tools path/tmforge.dll"]
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_nested_cli_documentation_test", script)
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
@@ -1378,7 +1462,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             )
 
     def test_manifest_command_must_refresh_its_staged_output(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_manifest_refresh_test", script)
         for operation in (
             "unchanged",
@@ -1460,7 +1544,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                     )
 
     def test_manifest_command_cannot_regenerate_the_staged_ledger(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_manifest_ledger_guard_test", script)
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
@@ -1499,7 +1583,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             )
 
     def test_rebuild_custom_names_and_formal_missing_defaults_are_explicit(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_custom_names_test", script)
         for supplied in (True, False):
             with (
@@ -1508,7 +1592,8 @@ class WrapperIntegrationTests(unittest.TestCase):
             ):
                 package = Path(directory).resolve()
                 (package / "analysis.json").write_text(
-                    '{"scope":{"mode":"formal-package"}}', encoding="utf-8"
+                    '{"scope":{"ownershipDecision":{"action":"create"}}}',
+                    encoding="utf-8",
                 )
                 (package / "threat-model.tm.json").write_text("{}", encoding="utf-8")
                 before = {path.name: path.read_bytes() for path in package.iterdir()}
@@ -1566,7 +1651,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                     )
 
     def test_rebuild_missing_artifact_fails_at_its_consumer(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_missing_input_test", script)
         for step, missing, option in (
             ("apply", "model.tm.json", "--manifest"),
@@ -1616,7 +1701,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             model.write_bytes(b"fixture model")
             justifications.write_text("{}")
             for name in ("rebuild_package.py", "generate_suppressions.py"):
-                script = PLUGIN / "skills/threat-modeling/scripts" / name
+                script = PLUGIN / "skills/strider-threat-modeling/scripts" / name
                 module = load_script("invalid_invocation_" + script.stem, script)
                 arguments = (
                     [str(package)]
@@ -1645,7 +1730,7 @@ class WrapperIntegrationTests(unittest.TestCase):
         script = (
             PLUGIN
             / "skills"
-            / "threat-modeling"
+            / "strider-threat-modeling"
             / "scripts"
             / "generate_suppressions.py"
         )
@@ -1655,13 +1740,21 @@ class WrapperIntegrationTests(unittest.TestCase):
 
     def test_rebuild_keeps_launcher_and_checks_newly_generated_artifacts(self):
         script = (
-            PLUGIN / "skills" / "threat-modeling" / "scripts" / "rebuild_package.py"
+            PLUGIN
+            / "skills"
+            / "strider-threat-modeling"
+            / "scripts"
+            / "rebuild_package.py"
         )
         rebuild = load_script("plugin_rebuild_wrapper_test", script)
         wrapper = [sys.executable, "/installed plugins/tmforge/launcher.py", "--"]
         generator = [sys.executable, "/author scripts/build manifest.py"]
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
+            ledger_example = (
+                PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
+            )
+            (package / "analysis.json").write_bytes(ledger_example.read_bytes())
             calls: list[list[str]] = []
             candidates: list[Path] = []
 
@@ -1720,6 +1813,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertEqual(calls[0], [*wrapper, "--version"])
             self.assertEqual(calls[1], generator)
             self.assertEqual(calls[3][: len(wrapper)], wrapper)
+            self.assertEqual(calls[3][-2:], ["--workflow-ledger", "analysis.json"])
             self.assertEqual(
                 (package / "model.tm7").read_bytes(),
                 b"test fixture, not a real model",
@@ -1732,8 +1826,54 @@ class WrapperIntegrationTests(unittest.TestCase):
                     shlex.split(command[command.index("--tmforge") + 1]), wrapper
                 )
 
+    def test_rebuild_tells_the_suppression_step_when_names_label_the_model(self):
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
+        rebuild = load_script("plugin_rebuild_label_style_test", script)
+        cli = ["dotnet", "/absolute/tools path/tmforge.dll"]
+        for style, expected in (("id-and-name", False), ("name", True)):
+            with (
+                self.subTest(style=style),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                package = Path(directory).resolve()
+                (package / "analysis.json").write_text(
+                    json.dumps({"labelStyle": style}), encoding="utf-8"
+                )
+                (package / "model.tm.json").write_text("{}", encoding="utf-8")
+                calls: list[list[str]] = []
+
+                def run(command, cwd=None, descriptor=None):
+                    calls.append(command)
+                    if command[:3] == [*cli, "apply"]:
+                        (cwd / "model.tm7").write_bytes(b"candidate model")
+                    return 0, "{}"
+
+                arguments = [
+                    str(script),
+                    str(package),
+                    "--tmforge",
+                    shlex.join(cli),
+                    "--justifications",
+                    str(package / "justifications.json"),
+                    "--json",
+                ]
+                with (
+                    patch.object(sys, "argv", arguments),
+                    patch.object(rebuild, "run", side_effect=run),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(rebuild.main(), 0)
+                suppressions = next(
+                    command
+                    for command in calls
+                    if command[1].endswith("generate_suppressions.py")
+                )
+                self.assertEqual(
+                    suppressions[-2:] == ["--label-style", "name"], expected
+                )
+
     def test_generated_manifests_are_checked_before_apply(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_generated_manifest_test", script)
         for existing in (False, True):
             for kind in ("symlink", "dangling", "directory", "reparse"):
@@ -1842,9 +1982,100 @@ class WrapperIntegrationTests(unittest.TestCase):
                     self.assertEqual(len(candidates), 1)
                     self.assertFalse(candidates[0].exists())
 
+    def test_draft_layout_retries_once_and_retains_warning_only_models(self):
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
+        rebuild = load_script("plugin_draft_recovery_test", script)
+        cli = ["dotnet", "/chosen path/tmforge.dll"]
+        ledger = (script.parent.parent / "assets/analysis.example.json").read_bytes()
+        for mode in ("cleared", "remaining", "unchanged", "existing", "failure"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                package = Path(directory).resolve()
+                model, manifest = package / "model.tm7", package / "model.tm.json"
+                (package / "analysis.json").write_bytes(ledger)
+                manifest.write_text("original")
+                if mode == "existing":
+                    model.write_text("owned")
+                calls = []
+
+                def run(command, cwd=None, descriptor=None):
+                    if command[:3] == [*cli, "apply"]:
+                        calls.append("apply")
+                        self.assertEqual(
+                            command[-2:], ["--workflow-ledger", "analysis.json"]
+                        )
+                        (cwd / model.name).write_text((cwd / manifest.name).read_text())
+                    elif Path(command[1]).name == "check_layout.py":
+                        calls.append("check")
+                        self.assertEqual(
+                            shlex.split(command[command.index("--tmforge") + 1]), cli
+                        )
+                        if mode == "failure" and calls.count("check") == 2:
+                            return 1, "element outside boundary"
+                        clear = mode == "cleared" and calls.count("check") == 2
+                        return 0, json.dumps(
+                            {
+                                "labelOverlaps": 0 if clear else 2,
+                                "warnings": [] if clear else ["two label overlaps"],
+                            }
+                        )
+                    elif Path(command[1]).name == "layout.py":
+                        calls.append("recover")
+                        self.assertNotEqual(cwd, package)
+                        self.assertEqual(
+                            command[command.index("--recover-from") + 1], model.name
+                        )
+                        self.assertEqual(
+                            shlex.split(command[command.index("--tmforge") + 1]), cli
+                        )
+                        if mode != "unchanged":
+                            (cwd / manifest.name).write_text("restarted")
+                    return 0, "{}"
+
+                output = io.StringIO()
+                with (
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            str(script),
+                            str(package),
+                            "--tmforge",
+                            shlex.join(cli),
+                            "--json",
+                        ],
+                    ),
+                    patch.object(rebuild, "run", side_effect=run),
+                    redirect_stdout(output),
+                ):
+                    self.assertEqual(rebuild.main(), int(mode == "failure"))
+                result = json.loads(output.getvalue())
+                self.assertEqual(calls.count("recover"), int(mode != "existing"))
+                if mode == "failure":
+                    self.assertEqual(result["failedStep"], "layout")
+                    self.assertFalse(model.exists())
+                    self.assertEqual(manifest.read_text(), "original")
+                    continue
+                self.assertTrue(result["valid"])
+                step = next(s for s in result["steps"] if s["step"] == "layout")
+                self.assertEqual(
+                    step["status"], "pass" if mode == "cleared" else "warning"
+                )
+                if mode != "cleared":
+                    self.assertIn("two label overlaps", step["detail"])
+                expected = (
+                    "restarted" if mode in ("cleared", "remaining") else "original"
+                )
+                self.assertEqual(manifest.read_text(), expected)
+                self.assertEqual(model.read_text(), expected)
+                self.assertEqual((package / "analysis.json").read_bytes(), ledger)
+
     def test_failed_layout_preserves_owned_model(self):
         script = (
-            PLUGIN / "skills" / "threat-modeling" / "scripts" / "rebuild_package.py"
+            PLUGIN
+            / "skills"
+            / "strider-threat-modeling"
+            / "scripts"
+            / "rebuild_package.py"
         )
         rebuild = load_script("plugin_rebuild_candidate_test", script)
         with tempfile.TemporaryDirectory() as directory:
@@ -1881,7 +2112,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertEqual(model.read_bytes(), b"previous model")
 
     def test_late_rebuild_failures_preserve_all_outputs(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_late_failure_test", script)
         for failed_step in ("apply", "suppressions", "render", "package"):
             with (
@@ -1894,11 +2125,15 @@ class WrapperIntegrationTests(unittest.TestCase):
                     "model.tm.json",
                     "model.tm7",
                     "model.tm.suppressions.json",
-                    "data-flow.md",
                     "threat-model.md",
                 )
                 for name in files:
                     (package / name).write_bytes(f"original {name}".encode())
+                ledger_example = (
+                    PLUGIN
+                    / "skills/strider-threat-modeling/assets/analysis.example.json"
+                )
+                (package / "analysis.json").write_bytes(ledger_example.read_bytes())
                 before = {name: (package / name).read_bytes() for name in files}
                 candidates: list[Path] = []
 
@@ -1952,7 +2187,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                 self.assertFalse(candidates[0].exists())
 
     def test_promotion_removes_outputs_missing_from_the_candidate(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_promotion_removal_test", script)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -1973,7 +2208,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             )
 
     def test_promotion_failures_restore_existing_and_remove_new_outputs(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_promotion_rollback_test", script)
         for failure in (OSError, KeyboardInterrupt):
             with (
@@ -1987,7 +2222,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                 before: dict[str, bytes | None] = {
                     "model.tm.suppressions.json": b"original sidecar",
                     "analysis.json": b"original ledger",
-                    "data-flow.md": None,
+                    "threat-model.md": None,
                     "model.tm7": b"original model",
                 }
                 for name, content in before.items():
@@ -2023,7 +2258,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                 )
 
     def test_promotion_rechecks_outputs_and_preserves_concurrent_edits(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_promotion_concurrency_test", script)
         for edited_name in ("analysis.json", "model.tm7"):
             with (
@@ -2076,7 +2311,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                     self.assertEqual(recovery, [])
 
     def test_rollback_preserves_concurrently_recreated_deleted_output(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_promotion_recreation_test", script)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -2122,7 +2357,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             )
 
     def test_package_lock_excludes_other_processes_and_releases(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_lock_test", script)
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve() / "package"
@@ -2152,7 +2387,11 @@ class WrapperIntegrationTests(unittest.TestCase):
 
     def test_missing_tmforge_blocks_before_any_package_changes(self):
         script = (
-            PLUGIN / "skills" / "threat-modeling" / "scripts" / "rebuild_package.py"
+            PLUGIN
+            / "skills"
+            / "strider-threat-modeling"
+            / "scripts"
+            / "rebuild_package.py"
         )
         rebuild = load_script("plugin_rebuild_missing_tool_test", script)
         for source in ("manifest", "model", "generator"):
@@ -2191,7 +2430,11 @@ class WrapperIntegrationTests(unittest.TestCase):
 
     def test_unavailable_wrapper_blocks_before_manifest_generation(self):
         script = (
-            PLUGIN / "skills" / "threat-modeling" / "scripts" / "rebuild_package.py"
+            PLUGIN
+            / "skills"
+            / "strider-threat-modeling"
+            / "scripts"
+            / "rebuild_package.py"
         )
         rebuild = load_script("plugin_rebuild_unavailable_wrapper_test", script)
         wrapper = [sys.executable, "/installed plugins/tmforge/launcher.py", "--"]
@@ -2222,12 +2465,13 @@ class WrapperIntegrationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory substitution")
     def test_rebuild_directory_swaps_never_modify_the_substituted_tree(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_directory_race_test", script)
         example = json.loads(
-            (PLUGIN / "skills/threat-modeling/assets/analysis.example.json").read_text()
+            (
+                PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
+            ).read_text()
         )
-        example["scope"]["mode"] = "verify"
         example["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing.tm7",
@@ -2245,7 +2489,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                     package.mkdir(parents=True)
                     before = {
                         "analysis.json": json.dumps(example).encode(),
-                        "data-flow.md": b"old data flow",
                         "threat-model.md": b"old report",
                     }
                     for name, content in before.items():
@@ -2289,6 +2532,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                                 ".rebuild-" in source.path.name
                                 and name == "threat-model.md"
                             ):
+                                original_replace(destination, source, name)
                                 raise OSError("injected promotion failure")
                             if ".rollback-" in source.path.name:
                                 swap()
@@ -2340,7 +2584,7 @@ class WrapperIntegrationTests(unittest.TestCase):
     def test_candidate_command_uses_held_directory_after_rename(self):
         rebuild = load_script(
             "plugin_rebuild_cwd_race_test",
-            PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py",
+            PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -2373,7 +2617,7 @@ class WrapperIntegrationTests(unittest.TestCase):
     def test_windows_rebuild_directories_cannot_be_substituted(self):
         rebuild = load_script(
             "plugin_rebuild_windows_pin_test",
-            PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py",
+            PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -2392,7 +2636,7 @@ class WrapperIntegrationTests(unittest.TestCase):
     def test_recovery_open_failure_preserves_original_error_and_artifacts(self):
         rebuild = load_script(
             "plugin_rebuild_recovery_open_test",
-            PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py",
+            PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -2421,7 +2665,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertEqual((candidate / "analysis.json").read_bytes(), b"replacement")
 
     def test_linked_package_paths_fail_before_any_rebuild_work(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_package_link_test", script)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -2472,7 +2716,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                     self.assertEqual(list(package.iterdir()), [ledger])
 
     def test_reparse_package_directory_fails_before_rebuild(self):
-        script = PLUGIN / "skills/threat-modeling/scripts/rebuild_package.py"
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_package_reparse_test", script)
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
@@ -2511,14 +2755,19 @@ class WrapperIntegrationTests(unittest.TestCase):
 
     def test_markdown_only_rebuild_does_not_require_tmforge(self):
         script = (
-            PLUGIN / "skills" / "threat-modeling" / "scripts" / "rebuild_package.py"
+            PLUGIN
+            / "skills"
+            / "strider-threat-modeling"
+            / "scripts"
+            / "rebuild_package.py"
         )
         rebuild = load_script("plugin_rebuild_markdown_test", script)
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
-            example = PLUGIN / "skills/threat-modeling/assets/analysis.example.json"
+            example = (
+                PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
+            )
             document = json.loads(example.read_text(encoding="utf-8"))
-            document["scope"]["mode"] = "verify"
             document["scope"]["ownershipDecision"] = {
                 "action": "verify-only",
                 "modelReference": "existing-model.tm7",
@@ -2540,12 +2789,21 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertTrue(report["valid"])
             self.assertEqual(run.call_count, 3)
             self.assertNotIn("tmforge", [step["step"] for step in report["steps"]])
-            self.assertTrue((package / "data-flow.md").is_file())
-            self.assertTrue((package / "threat-model.md").is_file())
+            self.assertEqual(
+                {path.name for path in package.iterdir()},
+                {"analysis.json", "threat-model.md"},
+            )
+            content = (package / "threat-model.md").read_text(encoding="utf-8")
+            self.assertIn("## Architecture and Data Flows", content)
+            self.assertIn("## Threat Register", content)
 
     def test_empty_wrapper_is_rejected(self):
         script = (
-            PLUGIN / "skills" / "threat-modeling" / "scripts" / "rebuild_package.py"
+            PLUGIN
+            / "skills"
+            / "strider-threat-modeling"
+            / "scripts"
+            / "rebuild_package.py"
         )
         rebuild = load_script("plugin_rebuild_empty_wrapper_test", script)
         with tempfile.TemporaryDirectory() as directory:

@@ -34,9 +34,9 @@ namespace ThreatModelForge.Analysis.Reporting
         public FindingsHtmlReportWriter(XmlWriter inner, string path)
         {
             this.Inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            this.Path = !string.IsNullOrWhiteSpace(path) ?
-                path :
-                throw new ArgumentOutOfRangeException(nameof(path));
+            this.Path = !string.IsNullOrWhiteSpace(path)
+                ? path
+                : throw new ArgumentOutOfRangeException(nameof(path));
         }
 
         /// <summary>
@@ -119,9 +119,9 @@ namespace ThreatModelForge.Analysis.Reporting
                     RuleID = r.ID,
                     HelpUri = r.HelpUri,
                     Severity = r.Severity,
-                    Diagram = m.Diagram is Guid diagramId ?
-                        report.DiagramSummaries.FirstOrDefault(e => e.ID == diagramId) :
-                        null,
+                    Diagram = m.Diagram is Guid diagramId
+                        ? report.DiagramSummaries.FirstOrDefault(e => e.ID == diagramId)
+                        : null,
                     Entity = m.Entity,
                     Text = m.Text,
                 };

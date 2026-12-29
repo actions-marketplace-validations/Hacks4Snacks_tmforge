@@ -156,7 +156,7 @@ namespace ThreatModelForge.Analysis.Rules
                     }
 
                     i++;
-                    List<string> result = new ();
+                    List<string> result = new();
                     while (i < tokens.Count && !string.Equals(tokens[i], ")", StringComparison.InvariantCultureIgnoreCase))
                     {
                         result.Add(tokens[i++]);

@@ -1,27 +1,6 @@
 namespace ThreatModelForge.Analysis
 {
     /// <summary>
-    /// The orientation of a 3 points in 2D space.
-    /// </summary>
-    internal enum Orientation
-    {
-        /// <summary>
-        /// The points are colinear.
-        /// </summary>
-        Colinear,
-
-        /// <summary>
-        /// The points are oriented clockwise.
-        /// </summary>
-        Clockwise,
-
-        /// <summary>
-        /// The points are oriented counter-clockwise.
-        /// </summary>
-        CounterClockwise,
-    }
-
-    /// <summary>
     /// A point in 2D space.
     /// </summary>
     internal struct Point2D

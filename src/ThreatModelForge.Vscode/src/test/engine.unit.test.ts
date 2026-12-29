@@ -66,6 +66,120 @@ test('bundled worker supports Studio catalogs, analysis and native export', asyn
   } finally { worker.dispose(); }
 });
 
+test('bundled worker keeps a rationale-only edit separate from a reclassified finding', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const bytes = await readFile(resolve(__dirname, '../../../../examples/webshop.tm7'));
+    const original = await worker.invoke('ReadFile', [bytes.toString('base64'), 'tm7']);
+    const model = JSON.parse(original);
+    const analysis = JSON.parse(await worker.invoke('Analysis', [original]));
+    const { id } = analysis.threats.find((item: { ruleId: string }) => item.ruleId === 'TM1021');
+    const reviewed = (justification: string) => ({ ...model, threats: [{ id, state: 'Accepted', justification }] });
+    const compare = async (baseline: unknown, proposed: unknown) => JSON.parse(await worker.invoke('Compare', [
+      JSON.stringify({ baseline, proposed, includeDecisions: true }),
+    ]));
+    const accepted = await compare(model, reviewed('First'));
+    assert.equal(accepted.decisionsAvailable, true);
+    assert.deepEqual(accepted.changes.map((change: { section: string; threatId: string }) => [change.section, change.threatId]),
+      [['decisions', id], ['findings', id]]);
+    const revision = await compare(reviewed('First'), reviewed('Revised'));
+    assert.equal(revision.changes.length, 1);
+    assert.deepEqual(revision.changes[0].properties, [{ key: 'justification', from: 'First', to: 'Revised' }]);
+    assert.equal(await worker.invoke('SaveTm7', [bytes.toString('base64'), original]), bytes.toString('base64'));
+  } finally { worker.dispose(); }
+});
+
+test('expanded authoring packs preserve stencil identities and unevidenced controls through TM7', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  const roles = [
+    ['network-firewall', 'process'], ['aws-account', 'boundary'], ['aws-s3', 'datastore'],
+    ['gcp-service-account', 'external'], ['signing-service', 'process'], ['audit-log', 'datastore'],
+    ['message-queue', 'datastore'], ['k8s-admission-webhook', 'process'], ['azure-api-management', 'process'],
+  ];
+  try {
+    const packs = JSON.parse(await worker.invoke('StencilPacks')) as { id: string; count: number }[];
+    assert.equal(packs[0].id, 'generic');
+    assert.equal(packs[0].count, 5);
+    for (const id of ['network', 'aws', 'supply-chain', 'gcp']) assert.ok(packs.some(pack => pack.id === id), id);
+    const catalog = JSON.parse(await worker.invoke('Stencils')) as { id: string; label: string }[];
+    assert.deepEqual(catalog.filter(stencil => stencil.label === 'Container Registry').map(stencil => stencil.id), ['container-registry']);
+    const { model } = await worker.applyManifest({ schema: 'tmforge-manifest', version: 1, name: 'Authoring packs',
+      elements: roles.map(([stencil]) => ({ alias: stencil, stencil })),
+    });
+    const native = await worker.invoke('ExportTm7', [JSON.stringify(model)]);
+    const reopened = JSON.parse(await worker.invoke('ReadFile', [native, 'tm7']));
+    const elements = reopened.elements as { kind: string; properties: Record<string, string> }[];
+    for (const [id, kind] of roles) {
+      const element = elements.find(candidate => candidate.properties.Alias === id);
+      assert.ok(element, id);
+      assert.equal(element.kind, kind, id);
+      assert.equal(element.properties.StencilType, id);
+      if (kind === 'datastore') assert.equal(element.properties.Encrypted, 'Unknown');
+      if (kind === 'external' || kind === 'process') assert.equal(element.properties.AuthenticationScheme, 'Unknown');
+      if (id === 'audit-log') assert.equal(element.properties.StoresLogData, 'Yes');
+    }
+  } finally { worker.dispose(); }
+});
+
+test('rejected rule replacements preserve the active WASM pack and its fingerprint', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const source = { name: 'policy.json', json: await readFile(resolve(__dirname, '../../../../examples/corporate-policy.tmrules.json'), 'utf8') };
+    const original = JSON.parse(await worker.invoke('SetRules', [JSON.stringify([source])]));
+    assert.equal(original.rulePacks[0].id, 'example-corporate');
+    assert.ok(original.rulePacks[0].fingerprint);
+    const malformed = { name: 'malformed.json', json: '{' };
+    for (const candidate of [[malformed], [source, malformed]]) {
+      await assert.rejects(worker.invoke('SetRules', [JSON.stringify(candidate)]), /malformed\.json/);
+      assert.deepEqual(JSON.parse(await worker.invoke('RuleBundle')), original);
+      assert.match(await worker.invoke('Rules'), /CORP-1/);
+    }
+    assert.deepEqual(JSON.parse(await worker.invoke('SetRules', [''])).rulePacks, []);
+    assert.doesNotMatch(await worker.invoke('Rules'), /CORP-1/);
+  } finally { worker.dispose(); }
+});
+
+test('moving and resetting a label attachment preserves native flow identity, properties and analysis', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const source = (await readFile(resolve(__dirname, '../../../../examples/webshop.tm7'))).toString('base64');
+    const original = await worker.invoke('ReadFile', [source, 'tm7']);
+    const model = JSON.parse(original);
+    const baseline = { ...model.flows[0] };
+    for (const flow of [model.flows[0], model.diagrams[0].flows[0]]) flow.labelAnchor = 0;
+    const canonical = JSON.stringify(model);
+    assert.deepEqual((await worker.readModel(canonical)).model.flows, model.flows);
+    assert.equal(await worker.invoke('Analysis', [canonical]), await worker.invoke('Analysis', [original]));
+    const saved = await worker.invoke('SaveTm7', [source, canonical]);
+    const restored = await worker.invoke('ReadFile', [saved, 'tm7']);
+    assert.deepEqual(JSON.parse(restored).flows[0], { ...baseline, labelAnchor: 0 });
+    assert.equal(await worker.invoke('SaveTm7', [saved, restored]), saved);
+    const reset = await worker.invoke('SaveTm7WithPrevious', [source, original, saved]);
+    assert.deepEqual(JSON.parse(await worker.invoke('ReadFile', [reset, 'tm7'])).flows[0], baseline);
+  } finally { worker.dispose(); }
+});
+
+test('a bend-only native edit round-trips through the bundled worker without changing analysis', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const content = (await readFile(resolve(__dirname, '../../../../examples/webshop.tm7'))).toString('base64');
+    const original = await worker.invoke('ReadFile', [content, 'tm7']);
+    const model = JSON.parse(original);
+    const before = { ...model.flows[0] };
+    for (const flow of [model.flows[0], model.diagrams[0].flows[0]]) flow.bendOffset = { x: -23, y: 48 };
+    const canonical = JSON.stringify(model);
+    assert.deepEqual((await worker.readModel(canonical)).model.flows, model.flows);
+    assert.equal(await worker.invoke('Analysis', [canonical]), await worker.invoke('Analysis', [original]));
+    const saved = await worker.invoke('SaveTm7', [content, canonical]);
+    assert.notEqual(saved, content);
+    const restored = await worker.invoke('ReadFile', [saved, 'tm7']);
+    assert.deepEqual(JSON.parse(restored).flows[0], { ...before, bendOffset: { x: -23, y: 48 } });
+    assert.equal(await worker.invoke('SaveTm7', [saved, restored]), saved);
+    const reset = await worker.invoke('SaveTm7WithPrevious', [content, original, saved]);
+    assert.deepEqual(JSON.parse(await worker.invoke('ReadFile', [reset, 'tm7'])).flows[0], before);
+  } finally { worker.dispose(); }
+});
+
 test('bundled WASM saves, reports and clears model notes without changing analysis', async () => {
   const worker = new EngineWorker(runtime, 30000, sourceWorker);
   try {

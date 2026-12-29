@@ -26,6 +26,10 @@ namespace ThreatModelForge.Editing.Tests
             "kubernetes",
             "identity",
             "web",
+            "network",
+            "aws",
+            "supply-chain",
+            "gcp",
         };
 
         /// <summary>
@@ -205,6 +209,43 @@ namespace ThreatModelForge.Editing.Tests
 
             StencilDto keyVault = StencilCatalog.All.Single(stencil => stencil.Id == "azure-key-vault");
             Assert.AreEqual("Yes", keyVault.Defaults["StoresCredentials"], "Key Vault should store credentials by default.");
+        }
+
+        /// <summary>Placement describes a component's role without asserting its deployment's controls.</summary>
+        /// <param name="pack">Expected palette pack.</param>
+        /// <param name="primitive">Expected DFD primitive.</param>
+        /// <param name="ids">Space-separated stencil identifiers.</param>
+        [TestMethod]
+        [DataRow("network", "process", "network-firewall network-load-balancer network-reverse-proxy network-dns-resolver network-vpn-gateway network-bastion-host")]
+        [DataRow("aws", "process", "aws-api-gateway aws-lambda aws-ec2")]
+        [DataRow("aws", "datastore", "aws-s3 aws-sqs aws-rds")]
+        [DataRow("aws", "external", "aws-iam-role")]
+        [DataRow("aws", "boundary", "aws-account")]
+        [DataRow("supply-chain", "process", "build-runner signing-service deployment-verifier")]
+        [DataRow("supply-chain", "datastore", "source-repository provenance-store")]
+        [DataRow("gcp", "process", "gcp-cloud-run")]
+        [DataRow("gcp", "datastore", "gcp-cloud-storage gcp-pubsub-topic gcp-cloud-sql")]
+        [DataRow("gcp", "external", "gcp-service-account")]
+        [DataRow("gcp", "boundary", "gcp-project")]
+        [DataRow("azure", "process", "azure-api-management")]
+        [DataRow("kubernetes", "process", "k8s-admission-webhook k8s-operator")]
+        [DataRow("web", "datastore", "audit-log message-queue")]
+        public void RoleStencils_UseUnevidencedControls(string pack, string primitive, string ids)
+        {
+            foreach (string id in ids.Split(' '))
+            {
+                StencilDto? stencil = StencilCatalog.Find(id);
+                Assert.IsNotNull(stencil, id);
+                Assert.AreEqual(pack, stencil.Pack, id);
+                Assert.AreEqual(primitive, stencil.Base, id);
+                var controls = PropertySchemaCatalog.For(primitive).Where(property => property.Values.Count > 0).ToList();
+                Assert.AreEqual(controls.Count, stencil.Defaults.Count, id);
+                foreach (PropertyDescriptor control in controls)
+                {
+                    string expected = id == "audit-log" && control.Name == "StoresLogData" ? "Yes" : "Unknown";
+                    Assert.AreEqual(expected, stencil.Defaults[control.Name], $"{id}.{control.Name}");
+                }
+            }
         }
 
         /// <summary>

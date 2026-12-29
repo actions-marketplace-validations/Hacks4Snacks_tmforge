@@ -551,6 +551,12 @@ namespace ThreatModelForge.Engine
             foreach ((string key, string value) in parsedAssignments)
             {
                 string canonical = value;
+                if (string.Equals(key, Entity.ReviewContextPropertyName, StringComparison.OrdinalIgnoreCase))
+                {
+                    toApply.Add((Entity.ReviewContextPropertyName, value));
+                    continue;
+                }
+
                 if (schemaKnown)
                 {
                     PropertySchemaIssue? issue = PropertySchemaCatalog.Validate(appliesTo!, key, value, out canonical);

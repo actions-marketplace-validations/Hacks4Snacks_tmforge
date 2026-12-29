@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { EngineWorker, MAX_DOCUMENT_BYTES, MAX_REQUEST_BYTES, ModelPreflightError, type ModelPreflight } from './engine';
 import { applyModelChange, textChange } from './document';
 import { studioHtml } from './preview';
+import { askCopilot, copilotEnabled } from './copilot';
 
 interface Session {
 	document: vscode.TextDocument;
@@ -21,6 +22,7 @@ interface Session {
 
 export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Disposable {
 	private readonly sessions = new Map<string, Session>();
+	private readonly replies = new Map<vscode.WebviewPanel, { id: number; source: vscode.CancellationTokenSource }>();
 	private readonly subscriptions: vscode.Disposable[];
 
 	constructor(private readonly context: vscode.ExtensionContext, private readonly reanalyze: (document: vscode.TextDocument) => void, private readonly creationEngine: EngineWorker) {
@@ -41,6 +43,11 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 				this.sessions.delete(key);
 			}),
 			vscode.window.onDidChangeActiveColorTheme(() => {
+				for (const session of this.sessions.values()) this.status(session);
+			}),
+			vscode.workspace.onDidChangeConfiguration(event => {
+				if (!event.affectsConfiguration('tmforge.copilot.enabled')) return;
+				if (!copilotEnabled()) for (const reply of this.replies.values()) reply.source.cancel();
 				for (const session of this.sessions.values()) this.status(session);
 			}),
 		];
@@ -74,7 +81,18 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 			panel.webview.asWebviewUri(vscode.Uri.joinPath(root, 'studio.css')).toString(), randomBytes(24).toString('base64'));
 		const messages = panel.webview.onDidReceiveMessage((message: unknown) => {
 			if (!message || typeof message !== 'object' || !('type' in message)) return;
-			if (message.type === 'ready') { session.ready = true; void this.publish(session); return; }
+			if (message.type === 'ready') {
+				this.replies.get(panel)?.source.cancel();
+				this.replies.delete(panel);
+				session.ready = true;
+				void this.publish(session);
+				return;
+			}
+			if (message.type === 'cancelCopilot' && 'id' in message) {
+				const reply = this.replies.get(panel);
+				if (reply && reply.id === message.id) reply.source.cancel();
+				return;
+			}
 			if (message.type === 'renderError' && 'error' in message) { session.error = String(message.error); return; }
 			if (message.type === 'rendered' && 'version' in message && typeof message.version === 'number') {
 				session.rendered.set(panel, message.version);
@@ -83,7 +101,14 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 			void this.receive(session, panel, message as Record<string, unknown>);
 		});
 		const visibility = panel.onDidChangeViewState(() => { if (!panel.visible) session.rendered.delete(panel); });
-		panel.onDidDispose(() => { session.panels.delete(panel); session.rendered.delete(panel); messages.dispose(); visibility.dispose(); });
+		panel.onDidDispose(() => {
+			this.replies.get(panel)?.source.cancel();
+			this.replies.delete(panel);
+			session.panels.delete(panel);
+			session.rendered.delete(panel);
+			messages.dispose();
+			visibility.dispose();
+		});
 	}
 
 	async waitUntilRendered(document: vscode.TextDocument): Promise<void> {
@@ -105,6 +130,7 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 
 	private documentStatus(document: vscode.TextDocument) {
 		return { version: document.version, dirty: document.isDirty, fileName: document.isUntitled ? this.sessions.get(document.uri.toString())?.name ?? 'model.tmforge.json' : basename(document.uri.path),
+			copilotEnabled: copilotEnabled(),
 			format: document.uri.path.toLowerCase().endsWith('.tm7') ? 'tm7' : 'tmforge-json',
 			theme: vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Dark || vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrast ? 'dark' : 'light' };
 	}
@@ -216,14 +242,33 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 
 	private async receive(session: Session, panel: vscode.WebviewPanel, message: Record<string, unknown>): Promise<void> {
 		if (message.type !== 'request' || !Number.isSafeInteger(message.id) || typeof message.method !== 'string') return;
+		let source: vscode.CancellationTokenSource | undefined;
 		try {
 			if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before editing models.');
 			if (Buffer.byteLength(JSON.stringify(message), 'utf8') > MAX_REQUEST_BYTES) throw new Error('Studio requests are limited to 16 MiB.');
-			const result = await this.action(session, panel, message.method, message.params as Record<string, unknown> ?? {});
+			const params = message.params as Record<string, unknown> ?? {};
+			let result: unknown;
+			if (message.method === 'copilot') {
+				this.replies.get(panel)?.source.cancel();
+				source = new vscode.CancellationTokenSource();
+				this.replies.set(panel, { id: message.id as number, source });
+				await askCopilot(session.document, params, source.token, text => {
+					if (this.replies.get(panel)?.source === source) void panel.webview.postMessage({ type: 'copilotText', id: message.id, text });
+				});
+				if (this.replies.get(panel)?.source !== source) return;
+			} else {
+				result = await this.action(session, panel, message.method, params);
+			}
 			if (session.panels.has(panel)) void panel.webview.postMessage({ type: 'response', id: message.id, result });
 		} catch (failure) {
+			if (source && this.replies.get(panel)?.source !== source) return;
 			if (session.panels.has(panel)) void panel.webview.postMessage({ type: 'response', id: message.id, error: failure instanceof Error ? failure.message : String(failure) });
 			if (message.method === 'edit') void this.publish(session);
+		} finally {
+			if (source) {
+				if (this.replies.get(panel)?.source === source) this.replies.delete(panel);
+				source.dispose();
+			}
 		}
 	}
 
@@ -251,6 +296,20 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 				return null;
 			case 'source': await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default'); return null;
 			case 'theme': await vscode.commands.executeCommand('workbench.action.selectTheme'); return null;
+			case 'copilotSources': {
+				if (!copilotEnabled()) throw new Error('Copilot is disabled.');
+				const picked = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFolders: false,
+					title: 'Select text sources for Copilot', openLabel: 'Attach for review' });
+				if (!picked) return [];
+				if (picked.length > 5) throw new Error('Choose up to five text files.');
+				return Promise.all(picked.map(async uri => {
+					if (!copilotEnabled() || !['file', 'vscode-remote'].includes(uri.scheme)) throw new Error('Select a local or workspace file.');
+					if ((await vscode.workspace.fs.stat(uri)).size > 48000) throw new Error('Choose files up to 48 KB.');
+					const bytes = await vscode.workspace.fs.readFile(uri);
+					if (bytes.length > 48000 || !copilotEnabled()) throw new Error('Cannot attach this source.');
+					return { name: basename(uri.path), text: Buffer.from(bytes).toString('utf8') };
+				}));
+			}
 			case 'confirm':
 				if (typeof params.message !== 'string') throw new Error('Invalid confirmation.');
 				return await vscode.window.showWarningMessage(params.message.slice(0, 1000), { modal: true }, 'Delete') === 'Delete';
@@ -283,6 +342,8 @@ export class StudioEditors implements vscode.CustomTextEditorProvider, vscode.Di
 	}
 
 	dispose(): void {
+		for (const reply of this.replies.values()) reply.source.cancel();
+		this.replies.clear();
 		for (const subscription of this.subscriptions) subscription.dispose();
 		for (const session of this.sessions.values()) session.engine.dispose();
 		this.sessions.clear();

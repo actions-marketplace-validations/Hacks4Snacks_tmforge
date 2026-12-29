@@ -1,5 +1,6 @@
 import type { TmForgeModel } from './dfd/types';
 import type { PreflightResult } from './dfd/engineClient';
+import type { AskCopilot } from './dfd/editorContext';
 
 export function listenForHostMessages(receive: (message: Record<string, unknown>) => void): () => void {
   const trustedOrigin = window.origin;
@@ -13,6 +14,7 @@ export function listenForHostMessages(receive: (message: Record<string, unknown>
 
 export interface StudioDocument {
   version: number;
+  copilotEnabled?: boolean;
   dirty: boolean;
   fileName: string;
   theme: 'light' | 'dark';
@@ -31,12 +33,14 @@ export class StudioBridge {
   private generation = 0;
   private sequence = 0;
   private edits: Promise<void> = Promise.resolve();
-  private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout> }>();
+  private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout>; onText?: (text: string) => void }>();
 
   constructor(private readonly post: (message: unknown) => void) {}
 
   receive(message: Record<string, unknown>): void {
-    if (message.type === 'response') {
+    if (message.type === 'copilotText' && typeof message.text === 'string') {
+      this.pending.get(message.id as number)?.onText?.(message.text);
+    } else if (message.type === 'response') {
       const pending = this.pending.get(message.id as number);
       if (!pending) return;
       this.pending.delete(message.id as number);
@@ -52,16 +56,29 @@ export class StudioBridge {
     }
   }
 
-  request<Result>(method: string, params: Record<string, unknown> = {}): Promise<Result> {
+  readonly askCopilot: AskCopilot = async (prompt, onText, signal) => {
+    await this.edits;
+    signal.throwIfAborted();
+    return this.request<void>('copilot', { prompt, version: this.version }, { onText, signal });
+  };
+
+  request<Result>(method: string, params: Record<string, unknown> = {}, stream?: { onText: (text: string) => void; signal: AbortSignal }): Promise<Result> {
     const id = ++this.sequence;
-    return new Promise((resolve, reject) => {
+    const cancel = () => {
+      if (!this.pending.has(id)) return;
+      this.pending.get(id)?.reject(new DOMException('Stopped', 'AbortError'));
+      this.pending.delete(id);
+      this.post({ type: 'cancelCopilot', id });
+    };
+    return new Promise<Result>((resolve, reject) => {
       const timer = method === 'engine' || method === 'edit' ? setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('VS Code did not finish the request. Reopen the model to retry.'));
       }, 35000) : undefined;
-      this.pending.set(id, { resolve: value => resolve(value as Result), reject, timer });
+      this.pending.set(id, { resolve: value => resolve(value as Result), reject, timer, onText: stream?.onText });
+      stream?.signal.addEventListener('abort', cancel, { once: true });
       this.post({ type: 'request', id, method, params });
-    });
+    }).finally(() => stream?.signal.removeEventListener('abort', cancel));
   }
 
   edit(previous: TmForgeModel, next: TmForgeModel): void {

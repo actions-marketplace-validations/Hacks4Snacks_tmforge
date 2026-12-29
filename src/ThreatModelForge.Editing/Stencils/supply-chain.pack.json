@@ -1,0 +1,12 @@
+{
+  "id": "supply-chain",
+  "name": "CI/CD & Software Supply Chain",
+  "useSchemaDefaults": true,
+  "stencils": [
+    { "id": "source-repository", "base": "datastore", "label": "Source Repository", "category": "Source & Build", "blurb": "Versioned source and build definitions", "tags": ["ci/cd", "supply chain", "git", "source control", "github", "gitlab", "azure repos"] },
+    { "id": "build-runner", "base": "process", "label": "Build Runner", "category": "Source & Build", "blurb": "Executes build jobs and produces artifacts", "tags": ["ci/cd", "supply chain", "builder", "pipeline", "github actions", "azure pipelines", "self-hosted runner"] },
+    { "id": "signing-service", "base": "process", "label": "Signing Service", "category": "Provenance & Release", "blurb": "Produces signatures for artifacts or attestations", "tags": ["ci/cd", "supply chain", "signer", "code signing", "sigstore", "notation"] },
+    { "id": "provenance-store", "base": "datastore", "label": "Provenance Store", "category": "Provenance & Release", "blurb": "Holds build provenance and attestations", "tags": ["ci/cd", "supply chain", "attestation", "slsa", "in-toto", "build evidence"] },
+    { "id": "deployment-verifier", "base": "process", "label": "Deployment Verifier", "category": "Provenance & Release", "blurb": "Evaluates artifact evidence for a deployment", "tags": ["ci/cd", "supply chain", "verification", "signature", "release gate", "policy"] }
+  ]
+}

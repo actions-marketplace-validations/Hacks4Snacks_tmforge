@@ -1,27 +1,24 @@
 # Sample threat models and rule packs
 
-Small, synthetic threat models used to demo Threat Model Forge, exercise the first-party
-[GitHub Action](../action.yml), and dogfood the CLI in [CI](../.github/workflows/ci.yml), plus
-opt-in starter packs for authoring model-specific policies.
+Run the examples from the repository root with the [CLI installed](../docs/installation.md).
+Start with the webshop to see a model and its findings, or use the [starter rule packs](#starter-rule-packs)
+to try your own policy. All models here are synthetic.
 
 ## `webshop`
 
 A minimal but realistic web-shop: a customer browser on the public internet talking to a web app and
 an orders API inside a cloud VNet, backed by an orders database and an audit log.
 
-| File | What it is |
-|------|------------|
-| [`webshop.manifest.json`](webshop.manifest.json) | The reviewable, diffable source — a declarative authoring manifest. |
-| [`webshop.tm7`](webshop.tm7) | The built model (`DataContractSerializer` XML), analyzed by CI and the Action. |
+- [Webshop manifest](webshop.manifest.json): edit this source to change the example.
+- [Webshop TM7 model](webshop.tm7): open it in Studio or analyze it with the CLI.
 
-The model is deliberately well-formed (it analyzes cleanly, exit code `0`) yet still surfaces a
-couple of advisory **warnings** — the web app writes to no audit-log store (`TM1029`) and the audit
-log is unsigned (`TM1021`) — so the SARIF output and HTML report are non-empty.
+The model passes the default error threshold (exit `0`) but still reports warnings, including
+`TM1029` for the web app's audit path and `TM1021` for the unsigned audit log.
 
 ### Regenerate the model from the manifest
 
 ```bash
-tmforge apply examples/webshop.manifest.json --out examples/webshop.tm7
+tmforge apply examples/webshop.manifest.json --out webshop-rebuilt.tm7
 ```
 
 ### Analyze it
@@ -39,10 +36,8 @@ tmforge analyze examples/webshop.tm7 --reportFolder out/reports
 A matched pair showing how an organization layers its own policy on top of the built-in rules, and
 how a reviewed exception is recorded.
 
-| File | What it is |
-|------|------------|
-| [`corporate-policy.tmrules.json`](corporate-policy.tmrules.json) | One declarative rule: a store holding audit data must state a `RetentionDays` retention period. |
-| [`corporate-policy.suppressions.json`](corporate-policy.suppressions.json) | Records a reviewed exception for the audit log in `webshop.tm7`. |
+- [Corporate policy](corporate-policy.tmrules.json): requires an audit store to declare `RetentionDays`.
+- [Reviewed exception](corporate-policy.suppressions.json): suppresses that finding for the sample audit log.
 
 The rule reports an **error** against `webshop.tm7`, so it changes the gate outcome, and the
 suppression clears exactly that finding:
@@ -56,9 +51,7 @@ tmforge analyze examples/webshop.tm7 \
   --suppressionFile examples/corporate-policy.suppressions.json        # exit 0
 ```
 
-CI runs this pair through both the CLI and the first-party Action and requires the same outcome from
-each, which is what keeps the Action's rule and suppression wiring honest. A suppressed finding is
-still produced and recorded — it simply stops gating the build.
+A suppressed finding remains in the analysis document but does not fail the gate.
 
 ## Starter rule packs
 
@@ -121,11 +114,8 @@ tmforge analyze examples/rule-packs/starter-model.tmforge.json --rules examples/
 tmforge analyze examples/rule-packs/starter-model.tmforge.json --rules examples/rule-packs --max-severity warning
 ```
 
-Each command exits `2` for findings at the warning threshold, not a tool failure. Each individual
-pack adds two findings; the directory loads all three and adds six. Built-in findings are also
-reported, so total output is not limited to those counts. Add `--reportFolder <directory>` to retain
-the analysis JSON, HTML, and SARIF using the usual CLI workflow. Tests run the command lines above
-and check the resulting rule IDs and report identities.
+Expect exit `2` at the warning threshold. Each pack adds two findings; loading the directory adds
+six, in addition to the built-in findings. Add `--reportFolder reports` to keep the results.
 
 To satisfy the example policies while retaining their scope declarations, change the demonstration
 model as follows (only record such values on a real model when evidenced):
@@ -138,8 +128,7 @@ model as follows (only record such values on a real model when evidenced):
 | Example ePHI request | Set `Protocol=TLS` and `CertificateValidation=Yes`. |
 | Example gateway to Example audit store | Add a direct outgoing audit flow. The existing route through Example worker is indirect. |
 
-Tests verify these changes clear the six starter findings without erasing scope markers. This does
-not clear every built-in finding or establish compliance.
+These changes address the six example findings, not every built-in finding or compliance requirement.
 
 ### Use Your Own Model
 
@@ -149,7 +138,5 @@ startup configuration instead. API operators can point `TmForge__Rules` at the c
 directory, and MCP clients can use the existing sandboxed `rulesPath`. The first-party Action's
 `rules` input accepts the same files. No model or pack is uploaded automatically by these examples.
 
-Fork a pack with your own pack ID and version before adapting it; preserve useful source references
-and record the changes from the example policy. Use the existing expected-pack fingerprints to
-detect missing or changed policy content. Do not claim these selected checks implement the whole
-standard, and do not treat a regex, protocol label, or drawn connection as proof of runtime behavior.
+Give an adapted pack your own ID and version, document its scope, and keep the source references.
+Pin its fingerprint if your analysis must detect a missing or changed pack.

@@ -39,9 +39,9 @@ namespace ThreatModelForge.Analysis.Reporting
         /// <param name="reportFilePath">The path of SARIF report file to be created.</param>
         public SarifReportWriter(Stream stream, string reportFilePath)
         {
-            this.ReportFilePath = !string.IsNullOrWhiteSpace(reportFilePath) ?
-                                  reportFilePath :
-                                  throw new ArgumentOutOfRangeException(nameof(reportFilePath));
+            this.ReportFilePath = !string.IsNullOrWhiteSpace(reportFilePath)
+                ? reportFilePath
+                : throw new ArgumentOutOfRangeException(nameof(reportFilePath));
 
             this.FileStream = stream ?? throw new ArgumentNullException(nameof(stream));
             this.OutputTextWriter = new StreamWriter(this.FileStream);
@@ -293,11 +293,11 @@ namespace ThreatModelForge.Analysis.Reporting
                         LogicalLocations = BuildLogicalLocations(message),
                     },
                 },
-                Suppressions = this.HasSuppressedMessage ?
-                               (suppressed ?
-                                    new[] { new Suppression { Status = SuppressionStatus.Accepted } } :
-                                    Array.Empty<Suppression>()) :
-                               null,
+                Suppressions = this.HasSuppressedMessage
+                    ? (suppressed
+                        ? new[] { new Suppression { Status = SuppressionStatus.Accepted } }
+                        : Array.Empty<Suppression>())
+                    : null,
             };
         }
 

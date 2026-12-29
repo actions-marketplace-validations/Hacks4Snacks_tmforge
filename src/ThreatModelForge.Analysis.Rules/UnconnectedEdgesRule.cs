@@ -62,18 +62,14 @@ namespace ThreatModelForge.Analysis.Rules
                 targetEntity = target as Entity;
             }
 
-            string sourceName = sourceEntity != null ?
-                GetEntityDisplayText(sourceEntity) :
-                string.Empty;
-            string targetName = targetEntity != null ?
-                GetEntityDisplayText(targetEntity) :
-                string.Empty;
+            string sourceName = sourceEntity != null ? GetEntityDisplayText(sourceEntity) : string.Empty;
+            string targetName = targetEntity != null ? GetEntityDisplayText(targetEntity) : string.Empty;
 
-            string formatString = sourceEntity == null ?
-                (targetEntity == null ?
-                    Properties.Resources.UnconnectedEdgeMissingSourceAndTargetMessageText :
-                    Properties.Resources.UnconnectedEdgeMissingSourceMessageText) :
-                Properties.Resources.UnconnectedEdgeMissingTargetMessageText;
+            string formatString = sourceEntity == null
+                ? (targetEntity == null
+                    ? Properties.Resources.UnconnectedEdgeMissingSourceAndTargetMessageText
+                    : Properties.Resources.UnconnectedEdgeMissingSourceMessageText)
+                : Properties.Resources.UnconnectedEdgeMissingTargetMessageText;
 
             return string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,

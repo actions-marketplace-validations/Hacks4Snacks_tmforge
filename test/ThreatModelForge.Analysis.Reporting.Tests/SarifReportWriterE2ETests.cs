@@ -47,8 +47,8 @@ namespace ThreatModelForge.Analysis.Reporting.Tests
 
             ThreatModel model = ThreatModel.Load(docFilePath);
             ToolInfo tool = LoadToolInfo();
-            TestMessageWriter writer = new (docFilePath);
-            RuleEvaluationContext context = new (
+            TestMessageWriter writer = new(docFilePath);
+            RuleEvaluationContext context = new(
                 model,
                 writer,
                 null,
@@ -174,8 +174,8 @@ namespace ThreatModelForge.Analysis.Reporting.Tests
             });
 
             ThreatModel model = ThreatModel.Load(docFilePath);
-            TestMessageWriter writer = new (docFilePath);
-            RuleEvaluationContext context = new (
+            TestMessageWriter writer = new(docFilePath);
+            RuleEvaluationContext context = new(
                 model,
                 writer,
                 null,

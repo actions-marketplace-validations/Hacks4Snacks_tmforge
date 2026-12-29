@@ -298,10 +298,14 @@ namespace ThreatModelForge.Api.Tests
         [DataRow("invalid")]
         public void RulePackCatalogAndMetadataDescribeOneBundle(string selection)
         {
-            EngineRuleOptions? rules = selection == "built-in" ? null : selection == "custom" ? Rules() : new EngineRuleOptions
-            {
-                Sources = new[] { new RuleSourceDto { Name = "invalid.tmrules.json", Json = "{ invalid json" } },
-            };
+            EngineRuleOptions? rules = selection == "built-in"
+                ? null
+                : selection == "custom"
+                    ? Rules()
+                    : new EngineRuleOptions
+                    {
+                        Sources = new[] { new RuleSourceDto { Name = "invalid.tmrules.json", Json = "{ invalid json" } },
+                    };
             RuleBundleDto metadata = EngineService.DescribeRules(rules, out IReadOnlyList<RulePackDto> catalog);
             Assert.AreEqual(JsonSerializer.Serialize(EngineService.GetRulePacks(rules)), JsonSerializer.Serialize(catalog));
             Assert.AreEqual(JsonSerializer.Serialize(EngineService.DescribeRules(rules)), JsonSerializer.Serialize(metadata));

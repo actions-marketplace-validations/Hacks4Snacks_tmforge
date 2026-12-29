@@ -31,9 +31,9 @@ namespace ThreatModelForge.Cli
             bool json,
             MessageSeverity maxSeverity)
         {
-            this.Path = !string.IsNullOrWhiteSpace(path) ?
-                path :
-                throw new ArgumentOutOfRangeException(nameof(path));
+            this.Path = !string.IsNullOrWhiteSpace(path)
+                ? path
+                : throw new ArgumentOutOfRangeException(nameof(path));
             this.RuleSetPath = ruleSetPath;
             this.SuppressionFilePath = suppressionFilePath;
             this.ReportFolderPath = reportFolderPath;

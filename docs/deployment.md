@@ -1,31 +1,23 @@
 # Deployment guide
 
-This guide covers running Threat Model Forge in shared environments: the **engine API + Studio** as a
-hosted web app, the **CLI** in pipelines, and both in containers, Kubernetes, and CI/CD.
+Choose an installation based on where model data is allowed to go:
 
-Threat Model Forge publishes two container images; static Studio and the VS Code extension are
-additional distribution options:
-
-| Artifact | Image build file | Contains | Typical use |
-| --- | --- | --- | --- |
-| **API + Studio** | `build/Dockerfile.api` | The `/v1` engine API + the Studio SPA | Hosted browser app |
-| **CLI** | `build/Dockerfile` | The `tmforge` CLI | CI, batch conversion/validation |
+| To... | Deploy |
+| --- | --- |
+| Process models in each user's browser | [Static Studio](#studio-static-demo-in-browser-engine-no-backend); no API required. |
+| Offer a shared API and editor | [API + Studio](#api--studio) behind an authenticated gateway. |
+| Check files in a build | [CLI container](#the-cli-in-containers) or [CI workflow](#cicd). |
 
 ## Security posture
 
-**The engine API ships without authentication or authorization. Do not expose it directly to the
-public Internet or treat it as a multi-tenant service.** It is a stateless compute component for
-local use or a deployment whose operator provides the access boundary, not a hosted model repository.
-There are no user accounts, tenant permissions, or API keys built into the host. Anyone who can reach
-the listener can invoke its model-processing endpoints and read the catalogs and OpenAPI document.
+**Do not expose the API directly to the internet.** It has no built-in authentication, authorization,
+tenant isolation, or model store. Anyone who can reach the listener can invoke it. Bind to loopback
+for personal use or apply the [shared deployment controls](#shared-deployments) below.
 
 ### Model data and persistence
 
-Each request supplies its model or source bytes, and the response contains the result. The API does
-not maintain model sessions, write uploaded models to a model store, or save files on a caller's
-behalf. Even `/v1/model/save/tm7` returns document bytes; the client decides where to save them.
-Replicas therefore need no model-session affinity. Operator-configured rule packs are read at startup
-and retained as host configuration, not uploaded or replaced by model requests.
+Requests supply a model and return a result. Even native Save returns bytes to the client; it
+does not write a file on the server. Replicas need the same configured rule packs, not session affinity.
 
 Stateless does not mean that sensitive data cannot be retained elsewhere. Models and reports pass
 through process memory; framework or proxy logs, exception messages, tracing, dumps, and infrastructure
@@ -104,8 +96,8 @@ an internal mirror, point them at it — the build needs no other change:
 
 ```bash
 docker build -f build/Dockerfile.api \
-  --build-arg NUGET_FEED=https://<mirror>/nuget/v3/index.json \
-  --build-arg NPM_REGISTRY=https://<mirror>/npm/ \
+  --build-arg NUGET_FEED="${NUGET_FEED:?Set the HTTPS URL of your NuGet v3 index}" \
+  --build-arg NPM_REGISTRY="${NPM_REGISTRY:?Set the HTTPS URL of your npm registry}" \
   -t tmforge .
 ```
 
@@ -114,36 +106,17 @@ docker build -f build/Dockerfile.api \
 | `NUGET_FEED` | `https://api.nuget.org/v3/index.json` | Both images; overrides the source in `NuGet.config`. |
 | `NPM_REGISTRY` | `https://registry.npmjs.org/` | `Dockerfile.api` only, for the Studio SPA. |
 
-The Makefile's container targets accept the same variables, either from the environment or on the
-command line. For a local build on the Microsoft network:
-
-```bash
-make docker-api \
-  NUGET_FEED=https://packagefeedproxy.microsoft.io/nuget/v3/index.json \
-  NPM_REGISTRY=https://packagefeedproxy.microsoft.io/npm/
-```
-
-Use `make docker` to build both images with those variables. They are also forwarded by the
-`docker-push-*` targets. Docker build stages do not inherit your user-level npm or NuGet configuration;
-pass the feed URLs explicitly. The NuGet v3 index is for .NET packages, not npm packages.
-
-- Studio: `http://localhost:8080/`
-- API: `http://localhost:8080/v1/...`
-- OpenAPI: `http://localhost:8080/openapi/v1.json`
-
-The runtime image is built on the ASP.NET Core runtime, runs as a **non-root** user, listens on
-`8080` via `ASPNETCORE_URLS=http://+:8080`, and serves static assets plus Studio's `index.html` as
-the fallback for non-file browser routes. Unknown `/v1` routes return API errors, not the SPA.
+You can pass the same variables to `make docker-api`. Docker build stages do not inherit your
+user-level registry configuration.
 
 ### Multi-architecture images
 
-Both Dockerfiles build cleanly for amd64 and arm64. Managed assemblies compile as AnyCPU, so no
-per-architecture source build is needed:
+Set `REGISTRY` to your own container registry before building and pushing a multi-architecture image:
 
 ```bash
 docker buildx build -f build/Dockerfile.api \
   --platform linux/amd64,linux/arm64 \
-  -t <registry>/tmforge:0.12.0 --push .
+  -t "${REGISTRY:?Set your registry}/tmforge:0.14.4" --push .
 ```
 
 ### Configuration
@@ -170,13 +143,9 @@ curl -fsS http://localhost:8080/v1/health
 
 ## Studio static demo (in-browser engine, no backend)
 
-The Studio can run as a **fully static site** with the .NET engine compiled to **WebAssembly**. The
-same validation, `.tm7` round-trip, format conversion, and reports the `/v1` engine provides, running
-**in the browser with no server**. This is how the public
-[GitHub Pages demo](https://hacks4snacks.github.io/tmforge/) is deployed, and it doubles
-as an offline/air-gapped deployment when all assets are staged on a reachable local static host.
-Model processing is local; sharing and downloads remain explicit user actions. This is not an
-installed PWA or a guarantee that an unvisited page works without downloading its assets.
+Serve static Studio when models must stay in the browser, as in the [public demo](https://hacks4snacks.github.io/tmforge/).
+For disconnected use, stage **all** assets on a reachable local host first. An unvisited browser
+cannot load the editor or engine without those assets.
 
 The Studio picks its engine transport at startup and degrades cleanly:
 
@@ -216,15 +185,29 @@ python3 -m http.server --bind 127.0.0.1 -d dist 8080  # http://localhost:8080/
 
 ### GitHub Pages
 
-The [`pages.yml`](../.github/workflows/pages.yml) workflow does exactly the above on push: installs the
-workloads, runs `npm run stage:wasm`, builds with `VITE_DEMO=true` and `VITE_BASE=/<repo>/`, and
-publishes `dist/` to Pages. Trimming keeps the `.tm7` `DataContractSerializer` and the engine
-assemblies (rooted via `ILLink.Descriptors.xml`); a `wasm` job in
-[`ci.yml`](../.github/workflows/ci.yml) guards that on every build.
+The [Pages workflow](../.github/workflows/pages.yml) publishes one site: [Studio](https://hacks4snacks.github.io/tmforge/)
+at the project root and the [user guides](README.md) under `docs/`. Existing demo and shared-model URLs do not change.
+Choose **Document > Documentation** in the demo to open the guides without leaving the model.
+Choose **GitHub Actions** as the Pages source. Changes to the guides on `main` republish the site;
+pull requests build and check the guides without deploying them. To publish manually, run the **pages** workflow.
 
-> **Static-host note:** asset fingerprinting is disabled (`WasmFingerprintAssets=false`) so the
-> runtime's literal `./_framework/dotnet.js` import resolves on a plain static server. This is already
-> set in the project, no per-deploy configuration needed.
+To preview the docs alone, run these commands from the repository root in a Python 3.12 virtual environment:
+
+```bash
+python -m pip install -r build/requirements-docs.txt
+python -m mkdocs serve
+```
+
+Open the local URL printed by MkDocs. Add new guides to `nav` in the [site configuration](../mkdocs.yml);
+other files in `docs/` are not published. Use relative Markdown links between guides. Links to examples,
+schemas, or source files outside `docs/` open on GitHub in the published site.
+
+To run the same docs checks as CI:
+
+```bash
+python -m mkdocs build --strict
+python build/check-pages.py artifacts/pages/docs
+```
 
 ## Kubernetes
 
@@ -248,7 +231,7 @@ spec:
     spec:
       containers:
         - name: tmforge
-          image: ghcr.io/hacks4snacks/tmforge:0.12.0
+          image: ghcr.io/hacks4snacks/tmforge:0.14.4
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -317,10 +300,10 @@ permissions:
   security-events: write
 
 steps:
-  - uses: actions/checkout@v4
-  - uses: hacks4snacks/tmforge@v0.12.0
+  - uses: actions/checkout@v7
+  - uses: hacks4snacks/tmforge@v0.14.4
     with:
-      version: "0.12.0"       # pin the engine image, not just the action ref
+      version: "0.14.4"       # pin the engine image as well as the action
       models: "**/*.tm7"
       max-severity: warning
 ```
@@ -330,20 +313,21 @@ accepts `rules`, `ruleset`, and `suppression-file`, so a pipeline gets the same 
 suppression behavior as the CLI. See [Analysis rules & CI](analysis-rules.md#ci-integration) for the
 full input list.
 
-### With the prebuilt binary (fastest cold start)
+### With the prebuilt binary
 
 ```yaml
 # GitHub Actions
 - name: Install tmforge
   run: |
     set -euo pipefail
-    base=https://github.com/hacks4snacks/tmforge/releases/download/v0.12.0
-    archive=tmforge-0.12.0-linux-x64.tar.gz
+    version=0.14.4
+    base="https://github.com/hacks4snacks/tmforge/releases/download/v$version"
+    archive="tmforge-$version-linux-x64.tar.gz"
     curl -fsSLO "$base/$archive"
     curl -fsSLO "$base/checksums.txt"
     grep -F "  $archive" checksums.txt | sha256sum -c -
     tar -xzf "$archive"
-    echo "$PWD/tmforge-0.12.0-linux-x64" >> "$GITHUB_PATH"
+    echo "$PWD/tmforge-$version-linux-x64" >> "$GITHUB_PATH"
 - name: Analyze
   run: tmforge analyze model.tm7 --reportFolder reports
 ```
@@ -353,7 +337,7 @@ full input list.
 ```yaml
 - name: Analyze
   run: |
-    docker run --rm -v "$PWD:/work" ghcr.io/hacks4snacks/tmforge-cli:0.12.0 \
+    docker run --rm -v "$PWD:/work" ghcr.io/hacks4snacks/tmforge-cli:0.14.4 \
       analyze /work/model.tm7 --reportFolder /work/reports
 ```
 
@@ -366,15 +350,13 @@ SARIF for code-scanning annotations. See [Analysis rules & CI](analysis-rules.md
 ```yaml
 - bash: |
     set -euo pipefail
-    base=https://github.com/hacks4snacks/tmforge/releases/download/v0.12.0
-    archive=tmforge-0.12.0-linux-x64.tar.gz
-    curl -fsSLO "$base/$archive"
-    curl -fsSLO "$base/checksums.txt"
-    grep -F "  $archive" checksums.txt | sha256sum -c -
-    tar -xzf "$archive"
-    ./tmforge-0.12.0-linux-x64/tmforge analyze model.tm7 --reportFolder "$(Build.ArtifactStagingDirectory)/threatmodel"
+    docker run --rm -v "$PWD:/work:ro" -v "$(Build.ArtifactStagingDirectory):/reports" \
+      ghcr.io/hacks4snacks/tmforge-cli:0.14.4 analyze /work/model.tm7 --reportFolder /reports/threatmodel
   displayName: Analyze threat model
 ```
+
+Use a Linux agent with Docker and a staging directory writable by the container user. Replace
+`model.tm7` with the path in your checkout.
 
 ## Supply-chain verification
 

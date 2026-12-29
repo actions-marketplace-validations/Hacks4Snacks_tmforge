@@ -208,6 +208,28 @@ namespace ThreatModelForge.Api.Tests
             Assert.AreEqual(0, result.RootElement.GetProperty("changes").GetArrayLength());
         }
 
+        /// <summary>Old clients never receive new section names; opted-in callers get navigable decision rows.</summary>
+        /// <returns>A task.</returns>
+        [TestMethod]
+        public async Task Compare_RequiresOptInForDecisions()
+        {
+            JsonNode proposed = JsonNode.Parse(Model) ?? throw new JsonException();
+            proposed["notes"] = JsonNode.Parse("[{\"id\":7,\"message\":\"New review\"}]");
+            JsonObject request = new JsonObject { ["baseline"] = JsonNode.Parse(Model), ["proposed"] = proposed };
+            using HttpResponseMessage legacy = await PostJson("/v1/model/compare", request.ToJsonString());
+            using JsonDocument prior = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
+            Assert.IsFalse(prior.RootElement.TryGetProperty("decisionsAvailable", out _));
+            Assert.AreEqual(0, prior.RootElement.GetProperty("changes").GetArrayLength());
+
+            request["includeDecisions"] = true;
+            using HttpResponseMessage response = await PostJson("/v1/model/compare", request.ToJsonString());
+            using JsonDocument result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.IsTrue(result.RootElement.GetProperty("decisionsAvailable").GetBoolean());
+            JsonElement changes = result.RootElement.GetProperty("changes");
+            Assert.AreEqual(1, changes.GetArrayLength());
+            Assert.AreEqual("decision:note:7", changes[0].GetProperty("id").GetString());
+        }
+
         /// <summary>The HTTP layout route returns exactly the shared facade's author-id geometry.</summary>
         /// <returns>A task.</returns>
         [TestMethod]

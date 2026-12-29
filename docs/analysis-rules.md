@@ -1,19 +1,16 @@
 # Analysis rules & CI
 
-Threat Model Forge ships a built-in rule set that runs against any model and flags completeness,
-diagram-hygiene, and security-property issues. The same engine backs `tmforge analyze`, Studio's
-HTTP/WASM **Analyze** action, and the API's `/v1/model/analyze` and combined `/v1/model/analysis` endpoints.
-
-Rules inspect recorded model properties and topology, not deployed controls. A clean gate is not a
-security assessment of the running system. Change properties to match evidence; do not assert a
-control merely to clear its finding.
+Run `tmforge analyze` or choose **Analyze** in Studio to check the connections and properties
+recorded in a model. A passing gate does not verify deployed controls. Use the [rule catalog](#built-in-rules)
+to investigate a finding, [suppressions](#suppressions) to record an exception, or
+[CI integration](#ci-integration) to check pull requests.
 
 ## Running analysis
 
 ```bash
 tmforge analyze model.tm7                       # human-readable
 tmforge analyze model.tm7 --json                # machine-readable envelope
-tmforge analyze model.tm7 --reportFolder ./out  # + SARIF, HTML, and JSON listing
+tmforge analyze model.tm7 --reportFolder ./out  # write the findings and reports
 ```
 
 ### Exit codes
@@ -24,8 +21,6 @@ tmforge analyze model.tm7 --reportFolder ./out  # + SARIF, HTML, and JSON listin
 | `1` | Tool error (bad arguments, load failure). |
 | `2` | The model was analyzed and has findings at or above `--max-severity` (default: `error`). |
 
-The dedicated `2` lets CI **fail on findings** while distinguishing them from a broken invocation.
-
 ### Severities
 
 Findings carry a severity: **Error**, **Warning**, or **Info**. By default only **Error** findings set
@@ -34,9 +29,8 @@ the build on those severities too.
 
 ## Rule packs
 
-A **rule pack** is a named, selectable group of related rules. Packs are the single source of truth
-that hosts (the CLI, API, and Studio) consume, so their names and ordering never drift from the rules
-that declare them. List them from the API with `GET /v1/rule-packs`.
+A **rule pack** is a group of rules you can enable or disable together. List available packs with
+`GET /v1/rule-packs` or open **Analysis Rules** in Studio.
 
 | Pack id | Display name | Focus |
 | --- | --- | --- |
@@ -50,9 +44,7 @@ that declare them. List them from the API with `GET /v1/rule-packs`.
 
 ## Built-in rules
 
-The default rule set covers connectivity and naming hygiene, STRIDE modeling completeness, and a set
-of security-property checks, grouped by pack. The set grows over time, so treat the tables below as a
-snapshot. `tmforge` and the engine's `GET /v1/rules` report the live rule set.
+Look up a finding by its `TM` ID. For the catalog installed on an API host, use `GET /v1/rules`.
 
 ### Core Hygiene (`core-hygiene`)
 
@@ -125,13 +117,9 @@ snapshot. `tmforge` and the engine's `GET /v1/rules` report the live rule set.
 Every finding carries the rule's **ID** (for example `TM1016`). To see what a rule checks and how to
 clear it:
 
-- **Studio**: open the **Analysis Rules** panel and click the **?** on a rule to expand its description
-  and fix guidance in place. That text ships with the engine, so it always matches the rule that ran.
-- **CLI / API**: `GET /v1/rules` returns each rule's `description`, `helpText`, and `helpUri`, and
-  both the HTML report and SARIF carry the rule's `helpUri` for code-scanning dashboards.
-
-Each rule also advertises a documentation link (`helpUri`). The in-app description and fix guidance
-ship with the engine and do not require the external documentation site to be reachable.
+- **Studio:** open **Analysis Rules** and choose **?** beside the rule.
+- **CLI:** run `tmforge properties --explain` to see which rules check a property value.
+- **API:** `GET /v1/rules` returns `description`, `helpText`, and `helpUri`. HTML and SARIF reports also include rule help links.
 
 ## Fixing findings
 
@@ -169,15 +157,8 @@ uncertainty without `--force` and without claiming the control is missing:
 tmforge set model.tm7 --id <store-guid> --property Encrypted=Unknown
 ```
 
-**`Unknown` never clears a finding.** It reports at the same rule id and the same severity as an
-absent control; only the message changes, from "is not encrypted at rest" to "its `Encrypted` property
-is not evidenced". This is deliberate. A missing property has always produced a finding, so letting
-`Unknown` suppress one would mean an author could silence a real risk by typing a word — and a report
-that says "no findings" because nobody looked is worse than no report at all.
-
-`Unknown` survives every format hop (`tmforge-json`, `.tm7`, manifests) and every surface (CLI, API,
-MCP, WASM, Studio). Existing `No` and `None` values are left exactly as they are; there is no
-migration, because those values are statements an author made.
+For a required control, `Unknown` reports the same rule ID and severity as missing evidence.
+Record `No` or `None` only when you have confirmed the control is absent.
 
 ## Customizing the rule set
 
@@ -223,27 +204,12 @@ skipped. Generated packs remain subject to the source template's license and att
 
 #### `ROOT` rules run once per diagram
 
-An imported threat whose filter is `source is 'ROOT'` — the six migrated STRIDE types `SU`, `TU`,
-`RU`, `IU`, `DU`, and `EU` in Microsoft's default template — is evaluated **once per diagram**, and
-reports the diagram itself as the finding's target.
+An imported `source is 'ROOT'` rule runs **once per diagram** and targets that diagram. The six
+migrated STRIDE types in Microsoft's default template can therefore report findings in tmforge
+that MTMT does not generate. Do not expect identical finding counts between the two tools.
 
-This is a deliberate difference from the Microsoft Threat Modeling Tool, which generates strictly once
-per interaction and never fires these rules at all: it builds an element's type chain without the
-virtual `ROOT` type at its head, so `source is 'ROOT'` cannot hold for any element. The types are
-inert there, and their own descriptions record them as migrated from version 3.
-
-Threat Model Forge keeps them live because a per-diagram STRIDE sweep is useful coverage, so expect
-these rules to report findings the tool does not. They are Threat Model Forge behavior rather than a
-parity claim. Nothing changes on export: a rule that cannot fire in the tool contributes no threats to
-an exported `.tm7`. The evidence is the committed capture under
-`test/ThreatModelForge.Analysis.Tests/Fixtures/MtmtDifferential/`.
-
-Because a spec is inspectable data — not an assembly — it is safe to share and review, and it runs
-everywhere the CLI does. Custom rules are **added to** the built-in rules, never a replacement for
-them: `--rules` loads your rules *alongside* the full built-in set and both are evaluated together
-(custom rules show up in findings, SARIF, `analyze --json`, and — when they read a property — in
-`properties --explain`). To narrow the built-ins, use the existing controls independently of
-`--rules`: a model's embedded `disabledPacks`, an `--ruleset` override, or `--max-severity`.
+`--rules` adds custom rules alongside the built-ins. Use model selections or `--ruleset` to
+disable rules. `--max-severity` changes the exit-code threshold, **not** which rules run.
 
 A version 2 pack is a strict, self-describing envelope. The envelope is importer-neutral and names a
 rule-language `dialect`; source-specific concepts belong in the optional generic `source` and
@@ -253,16 +219,13 @@ authors do not declare it.
 
 ### Custom rules on every surface
 
-A rule pack is not a CLI-only feature. Every transport resolves rules through the same engine seam,
-so one pack produces the same catalog entries, findings, threats, reports, and `.tm7` exports
-everywhere. Only *how the pack reaches the engine* differs, because only some hosts can safely touch
-the filesystem:
+Choose how to supply a pack for the tool that will run it:
 
 | Surface | How a pack is supplied | Notes |
 | --- | --- | --- |
 | CLI | `--rules <file-or-directory>` on `analyze`, `threats`, `report`, `properties` | Paths are resolved by the CLI. |
 | HTTP API | `TmForge:Rules` configuration (a `;`-separated list, or an array) read once at startup | Packs are trusted deployment configuration; a request can never inject rules. |
-| Studio / in-browser engine | **Analysis Rules → Load rule pack…** | The pack is read in the browser and handed to the WebAssembly engine as content. |
+| Studio / in-browser engine | **Analysis Rules → Load rule pack...** | The pack is read in the browser and handed to the WebAssembly engine as content. |
 | MCP server | `rulesPath` on the `analyze`, `threats`, `report`, `rules`, and `rule_packs` tools | Resolved only through the configured MCP workspace root. |
 
 Ask any host what it actually loaded. The API exposes `GET /v1/rule-bundle`; the Studio shows the
@@ -341,8 +304,8 @@ flagged it were not loaded. The Studio records these pins for you when you load 
 }
 ```
 
-The authoritative Draft 2020-12 schema is packaged as `schemas/tmforge-rules-v2.schema.json` and is
-available in-process through `RulePackSchema.VersionTwo`. Version 2 rejects unknown fields and
+Use the [version 2 JSON Schema](../src/ThreatModelForge.Analysis/Schemas/tmforge-rules-v2.schema.json)
+to validate a pack before loading it. Version 2 rejects unknown fields and
 dialects, ambiguous property aliases, duplicate catalog ids, hierarchy cycles, unresolved catalog
 links, and caller-supplied fingerprints. `source.type` and provenance expression `language` values
 must be namespaced identifiers; the base schema does not reserve an importer vocabulary.
@@ -551,13 +514,8 @@ These predicates accept `source`/`target`, not the flow itself. Flat connectivit
 a component `appliesTo` (`process`, `datastore`, or `external`). Filters cannot recursively contain
 connectivity predicates.
 
-One lazy, page-partitioned adjacency index is shared across all rules in an evaluation. The model's
-topology must remain fixed for that evaluation context. Index construction is linear; each
-reachability query visits at most the page's vertices and edges, without recursion. Index building,
-edge visits, and filter evaluation charge the shared operation budget; interaction predicates also
-charge their per-rule budget. Graph construction allows at most 1,024 pages, 100,000 shapes, and
-200,000 lines across the model. Repeated queries remain bounded by the invocation budget rather
-than allocating an all-pairs reachability table.
+Connectivity checks share the analysis operation budget. Graph limits are 1,024 pages, 100,000
+shapes, and 200,000 lines per model. Use preflight to diagnose invalid source connections.
 
 #### Compatibility and controls
 
@@ -606,15 +564,17 @@ the exit-code gate, but remain recorded in the analysis document with the `suppr
 
 ## Reports
 
-`--reportFolder <dir>` writes machine- and human-readable findings artifacts:
+For `payments.tm7`, `--reportFolder findings` writes:
 
-- **SARIF**: for code-scanning dashboards and PR annotations.
-- **HTML**: a human-readable findings report.
-- **JSON listing**: a structured enumeration of the model.
-- **`<model>.analysis.json`**: the versioned `tmforge-analysis` document — the run recorded as evidence.
+| File in `findings/` | Use it for |
+| --- | --- |
+| `payments.html`, `payments.findings.md` | Read or share the findings. These are not the threat register produced by `tmforge report`. |
+| `payments.sarif` | Upload results to code scanning. |
+| `payments.json`, `payments.listing.json` | Consume the JSON findings report or model inventory. |
+| `payments.analysis.json` | Validate a stored run or compare it with another one. |
 
 ```bash
-tmforge analyze model.tm7 --reportFolder "$CI_ARTIFACTS/threatmodel"
+tmforge analyze payments.tm7 --reportFolder findings
 ```
 
 ### The analysis document
@@ -626,14 +586,14 @@ The other artifacts are for people and dashboards. `<model>.analysis.json` is th
 {
   "schema": "tmforge-analysis",
   "version": 1,
-  "model":    { "name": "Webshop", "fingerprint": "sha256:187a6d5d…" },
-  "analyzer": { "name": "tmforge", "version": "0.7.0.0", "fingerprint": "sha256:5bf32a1d…" },
+  "model":    { "name": "Webshop", "fingerprint": "sha256:187a6d5d..." },
+  "analyzer": { "name": "tmforge", "version": "0.7.0.0", "fingerprint": "sha256:5bf32a1d..." },
   "findings": [
     {
-      "id": "TM1021:48761fb5…:6b3c361c…:0",
+      "id": "TM1021:48761fb5...:6b3c361c...:0",
       "ruleId": "TM1021",
       "disposition": "generated-threat",
-      "threatId": "6b3c361c…:TM1021"
+      "threatId": "6b3c361c...:TM1021"
     }
   ]
 }
@@ -650,19 +610,9 @@ Every finding carries exactly one **disposition**:
 | `hygiene` | The rule declares no threat category, so this is a modelling-quality observation, not a risk. |
 | `suppressed` | A suppression silenced it. |
 
-The four threat-bearing dispositions carry a `threatId` that joins to `tmforge threats`; `hygiene` and
-`suppressed` never do. That separation is the point — you should not have to accept "this diagram has
-no trust boundary" as a *risk* to clear a gate.
-
-A **suppressed** finding is recorded, not dropped. It keeps its identity, so a reviewer reading the
-evidence can see the finding is still being produced and is deliberately silenced, rather than it
-quietly vanishing from the record. It carries no `threatId`, because a suppression says this one does
-not count.
-
-The finding ids are the same ones the SARIF `partialFingerprints` carry, so the two artifacts from one
-run describe the same findings. The document carries **no timestamp**: two analyses of the same model
-with the same rules are byte-identical, so diffing yesterday's document against today's shows only
-what actually changed.
+The four threat-bearing dispositions include a `threatId` for lookup in `tmforge threats`.
+`hygiene` and `suppressed` do not. Suppressed findings keep their IDs and remain in the document.
+SARIF uses the same IDs in `partialFingerprints`. The document has no run timestamp.
 
 Validate a stored document — and find out whether it still describes the model in front of you — with
 [`tmforge analysis validate`](cli-reference.md#analysis):
@@ -692,21 +642,15 @@ ids:
 tmforge analyze payments.tm7 --taxonomy acme-taxonomy.json --reportFolder ./findings
 ```
 
-Each finding then carries a `canonicalIds` array. Two properties are deliberate:
-
-- **Your catalogue is never part of detection.** The mapping is applied after everything else is
-  decided, so no rule fires, changes severity, or changes disposition because of it. Remove the
-  mapping and the findings, their ids, and their dispositions are identical.
-- **Nothing is ever inferred.** A rule the mapping does not name gets an empty `canonicalIds` — never
-  a guess derived from the rule id or the STRIDE category. An invented mapping is worse than an absent
-  one, because a reader cannot tell it was guessed.
+Read `canonicalIds` on each finding; unmapped rules have an empty array. Taxonomy mappings do
+not affect detection, severity, disposition, or a finding's identity.
 
 ### Finding identity
 
 Every finding carries a stable id of the form `{ruleId}:{diagram}:{target}:{occurrence}`:
 
 ```text
-TM1021:48761fb5…c0b5:6b3c361c…6686:0
+TM1021:48761fb5...c0b5:6b3c361c...6686:0
 ```
 
 Each segment names something that determines the finding, so the id survives the things that must not
@@ -750,13 +694,11 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hacks4snacks/tmforge@v0.12.0
+      - uses: actions/checkout@v7
+      - uses: hacks4snacks/tmforge@v0.14.4
         with:
-          version: "0.12.0"                               # pin the engine image, not just the action
+          version: "0.14.4"  # pin the engine image as well as the action
           models: "**/*.tm7"
-          rules: rules/corporate.tmrules.json
-          suppression-file: .tmforge/suppressions.json
           max-severity: warning
 ```
 
@@ -778,14 +720,9 @@ jobs:
 
 Outputs are `result` (`pass`, `fail`, or `error`), `exit-code`, and `sarif-directory`.
 
-A `rules`, `ruleset`, or `suppression-file` path that does not exist **fails the action** rather than
-analyzing with the built-in rules alone. A model must never look clean because the policy it was
-supposed to be judged against silently failed to load.
-
-`examples/corporate-policy.tmrules.json` and `examples/corporate-policy.suppressions.json` are a
-working pair: the rule reports an error on `examples/webshop.tm7`, and the suppression clears exactly
-that finding. This repository's CI runs both through the action and through the CLI and requires the
-two to agree.
+Set `rules`, `ruleset`, or `suppression-file` only for paths present in your checkout; a missing path
+fails the action. The [webshop example](../examples/README.md#custom-rules-and-suppressions) shows
+a rule and a suppression you can try together.
 
 ### Drift detection
 
@@ -794,9 +731,9 @@ system. Drift detection covers that gap: it reports a change that touched archit
 without touching a threat model.
 
 ```yaml
-      - uses: hacks4snacks/tmforge@v0.12.0
+      - uses: hacks4snacks/tmforge@v0.14.4
         with:
-          version: "0.12.0"
+          version: "0.14.4"
           drift: notice          # 'off', 'notice' (default), or 'fail'
           drift-watched-paths: |
             src/**
@@ -845,19 +782,13 @@ Add these inputs to the tmforge action step:
 
 ```yaml
 with:
-  version: "0.12.0"
+  version: "0.14.4"
   drift-comment: "true"
   drift-watched-paths: src/**
 ```
 
-The comment is found by a hidden `<!-- tmforge-drift -->` marker and updated in place, so a pull
-request that drifts and is then fixed ends with a single comment saying it is resolved rather than a
-stale warning. The marker must be at the *start* of a comment body, so quoting it in a review
-conversation cannot cause the action to edit someone else's comment.
-
-Commenting is best-effort and never fails the run: a pull request from a fork receives a read-only
-token, and that case reports a warning. Nothing else about drift needs `pull-requests: write` — the
-outputs, the job summary, and the gate all work without it.
+The action updates one comment per pull request. On forks with a read-only token it warns and
+continues. The job summary and gate do not need comment permissions.
 
 ### Reviewing model changes
 
@@ -865,9 +796,9 @@ Drift asks whether the model was updated. Review shows **how** it changed, so a 
 have to read a diff of serialized XML:
 
 ```yaml
-      - uses: hacks4snacks/tmforge@v0.12.0
+      - uses: hacks4snacks/tmforge@v0.14.4
         with:
-          version: "0.12.0"
+          version: "0.14.4"
           review: "on"
           review-comment: "true"   # optional; needs pull-requests: write
           upload-report: "true"    # optional; keeps the full detail with the run
@@ -882,6 +813,7 @@ the individual element and property changes.
 | --- | --- | --- |
 | `review` | `off` | `off` or `on`. Review is informational and never gates the build. |
 | `review-format` | `summary` | `summary` keeps the change summary; `md` also includes current findings Markdown for changed models. |
+| `review-decisions` | `false` | With review on, include decision changes for modified models in `review.json` and only their counts in the summary. Requires a CLI image supporting `diff --review`. |
 | `review-comment` | `false` | Keep one pull-request comment up to date with the summary. |
 
 Outputs are `review` (`reviewed` or `skipped`) and `review-changed-models`.
@@ -896,44 +828,19 @@ with:
   upload-report: "true"
 ```
 
-Markdown support requires both an action revision and a CLI image containing this feature.
-The action reuses the head analysis's `<model>.findings.md`, including suppressed findings; it
-does not run another analysis or substitute the threat register. Deleted models have no current
-report. A missing Markdown artifact (including with an older image) is noted in the review.
-Only complete reports that fit the comment budget are included, with an explicit omission notice
-for larger reports. Complete per-model files remain in the reports artifact. The final comment
-is capped at 60,000 bytes; an oversized structural summary falls back to a link-free notice
-directing readers to the workflow summary and reports. The existing comment marker and update
-behavior are unchanged.
+Read the job summary for up to 10 introduced findings, 10 changed boundary crossings, and 20
+element changes. A move can change a crossing even when object counts do not change. Findings
+match by [identity](cli-reference.md#comparing-two-analyses), not message text.
 
-Points worth knowing:
+Use `upload-report: true` to retain the complete `review.json` and per-model reports. The optional
+PR comment is limited to 60,000 bytes; a report that does not fit remains in the artifact.
+`unavailable` means that comparison could not be made, not that nothing changed. Missing Markdown
+or a read-only fork token does not fail the review.
 
-- **Findings introduced by the change lead the summary.** The base revision is analyzed with the
-  same rules and suppressions as the head, and the two analysis documents are compared by
-  [finding identity](cli-reference.md#comparing-two-analyses) rather than by count, so a renamed
-  element does not manufacture a new finding and a suppressed one is reported as reclassified rather
-  than resolved. Up to 10 appear in the summary.
-- **Trust boundary crossings are listed next and budgeted separately.** Which boundaries a flow
-  crosses is derived from geometry, so moving an element across one changes no stored property and
-  shows up in none of the element counts. A model can therefore report `0 added, 0 removed, 0
-  modified` and still have changed what is exposed. Crossings get their own cap of 10 lines so a
-  large rename sweep cannot crowd out the one change that alters exposure.
-- **The summary is bounded and the detail is not.** At most 20 element changes appear in the summary
-  and the comment; the complete diff for every model is written to `review.json` in the report
-  directory, which `upload-report: true` attaches to the run alongside HTML and Markdown findings reports. A
-  pull request that rewrites a model should not produce a comment nobody can read.
-- **A renamed model is diffed against its previous path**, so moving a file reads as a move rather
-  than a wholesale rewrite.
-- **Comparison is by element id, not file position.** Re-layout and re-serialization produce no diff,
-  which is what makes the summary worth reading. Boundaries are matched by id too, so renaming one is
-  not reported as a crossing change.
-- If a base revision or a diff cannot be produced for one model, that model is reported as
-  `unavailable` and the rest of the review still runs. A findings delta that cannot be produced
-  leaves the structural review in place rather than dropping the model, and a `tmforge` image that
-  predates either comparison simply reports neither instead of failing the review.
-- Like the drift comment, the review comment is opt-in, idempotent through its own
-  `<!-- tmforge-review -->` marker, and best-effort: a fork's read-only token produces a warning
-  rather than a failure.
+With `review-decisions: "true"`, a modified model's `decisions` array contains the before/after
+threat fields and notes, including potentially sensitive rationale. `null` means unavailable and
+`[]` means no decision changes. Verify artifact permissions before opting in. These rows are separate
+from the existing findings delta, which still uses the configured policy and suppressions.
 
 ### Without the action
 
@@ -957,7 +864,7 @@ spaces and analyzes every model before returning the worst result:
           exit "$status"
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4.39.6
         with:
           sarif_file: reports
 ```

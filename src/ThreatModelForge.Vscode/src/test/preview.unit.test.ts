@@ -134,6 +134,6 @@ test('packaging scopes release-please notes by changed files and rejects stale o
     await writeFile(resolve(shallow, 'CHANGELOG.md'), notes);
     await assert.rejects(stageChangelog(shallowExtension), /complete Git history/);
     for (const path of ['src/ThreatModelForge.Vscode/src/extension.ts', 'src/ThreatModelForge.Wasm/Engine.cs', 'src/ThreatModelForge.Analysis.Rules/Rule.cs', 'src/ThreatModelForge.Analysis.Reporting/Report.cs', 'Directory.Packages.props']) assert.equal(affectsExtension(path), true, path);
-    for (const path of ['src/ThreatModelForge.Api/Program.cs', 'src/ThreatModelForge.Cli/Program.cs', 'plugins/tmforge/plugin.json', 'plugins/tmforge/skills/threat-modeling/SKILL.md', 'plugins/tmforge/com.github.copilot/agents/strider.agent.md', '.github/plugin/marketplace.json', 'docs/deployment.md']) assert.equal(affectsExtension(path), false, path);
+    for (const path of ['src/ThreatModelForge.Api/Program.cs', 'src/ThreatModelForge.Cli/Program.cs', 'plugins/tmforge/plugin.json', 'plugins/tmforge/skills/strider-threat-modeling/SKILL.md', 'plugins/tmforge/com.github.copilot/agents/strider.agent.md', '.github/plugin/marketplace.json', 'docs/deployment.md']) assert.equal(affectsExtension(path), false, path);
   } finally { await rm(repository, { recursive: true, force: true }); }
 });

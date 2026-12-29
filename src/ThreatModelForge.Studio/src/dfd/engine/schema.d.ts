@@ -646,11 +646,13 @@ export interface components {
             threatModelName?: null | string;
         };
         ModelCompareRequestDto: {
+            includeDecisions?: boolean;
             baseline?: null | components["schemas"]["TmForgeModelDto"];
             proposed?: null | components["schemas"]["TmForgeModelDto"];
         };
         ModelCompareResultDto: {
             success?: boolean;
+            decisionsAvailable?: null | boolean;
             changes?: components["schemas"]["ModelReviewChangeDto"][];
             findingsAvailable?: boolean;
             /** Format: int32 */
@@ -661,6 +663,7 @@ export interface components {
         ModelReviewChangeDto: {
             id?: string;
             section?: string;
+            threatId?: null | string;
             kind?: string;
             title?: string;
             elementKind?: null | string;
@@ -908,6 +911,11 @@ export interface components {
             target?: string;
             name?: null | string;
             labelOffset?: null | components["schemas"]["TmForgePointDto"];
+            autoLabelOffset?: boolean;
+            bendOffset?: null | components["schemas"]["TmForgePointDto"];
+            waypoints?: null | components["schemas"]["TmForgePointDto"][];
+            /** Format: double */
+            labelAnchor?: null | number | string;
             sourceHandle?: null | string;
             targetHandle?: null | string;
             properties?: {
@@ -919,6 +927,7 @@ export interface components {
             version?: null | string;
             metadata?: null | components["schemas"]["MetaInformation"];
             notes?: null | components["schemas"]["Note"][];
+            workflowGuide?: null | components["schemas"]["WorkflowGuideDto"];
             elements?: null | components["schemas"]["TmForgeElementDto"][];
             flows?: null | components["schemas"]["TmForgeFlowDto"][];
             diagrams?: null | components["schemas"]["TmForgeDiagramDto"][];
@@ -930,6 +939,29 @@ export interface components {
             x?: number | string;
             /** Format: int32 */
             y?: number | string;
+        };
+        WorkflowBindingDto: {
+            source?: string;
+            target?: string;
+            sheet?: null | string;
+        };
+        WorkflowGuideDto: {
+            /** Format: int32 */
+            version?: number | string;
+            stale?: boolean;
+            paths?: components["schemas"]["WorkflowPathDto"][];
+            bindings?: {
+                [key: string]: components["schemas"]["WorkflowBindingDto"];
+            };
+        };
+        WorkflowLinkDto: {
+            kind?: string;
+            path?: string;
+        };
+        WorkflowPathDto: {
+            name?: string;
+            flowIds?: string[];
+            links?: null | components["schemas"]["WorkflowLinkDto"][];
         };
     };
     responses: never;
