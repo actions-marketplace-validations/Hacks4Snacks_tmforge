@@ -38,7 +38,7 @@ jobs:
       run:
         working-directory: src/ThreatModelForge.Studio
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Read Pages URL
         id: pages
